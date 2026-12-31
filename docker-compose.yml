@@ -1,0 +1,489 @@
+# FAZ-SOC application stack (single shared host, POC).
+#
+# Services are added by the milestone that implements them:
+#   collector, kinesis-publisher ........ Milestone 2 (this file)
+#   backend, db-migrate ................. Milestone 4 (this file)
+#   detection-worker, opensearch-indexer, opensearch-setup ... Milestone 5 (this file)
+#   ai-worker ........................... Milestone 6 (this file; the agent itself runs in Bedrock AgentCore Runtime)
+#   frontend, reverse-proxy ............. Milestone 7 (this file)
+#   report-worker, health-worker ........ Milestone 8 (this file)
+#
+# STATUS: NOT TESTED with `docker compose config/up` (no Docker daemon in the
+# authoring session). YAML syntax is checked.
+#
+# Installed on the host as /opt/soc/docker-compose.yml by deployment/host/install-host.sh.
+# Settings come from /opt/soc/.env (template: deployment/compose/soc.env.example; no AWS keys, no secrets):
+#   SOC_IMAGE_REGISTRY, SOC_IMAGE_TAG, SOC_COLLECTOR_PORT, SOC_FAZ_SOURCES, SOC_KINESIS_STREAM, AWS_REGION
+#   backend: SOC_PUBLIC_BASE_URL, SOC_DB_HOST, SOC_OIDC_ISSUER, SOC_OIDC_CLIENT_ID (see docs/milestone-4/Backend_Configuration.md)
+#   workers: SOC_OPENSEARCH_ENDPOINT, SOC_ALERT_TOPIC_ARN (see docs/milestone-5/Detection_Operations.md)
+#   ai-worker: SOC_AI_QUEUE_URL, SOC_AI_RUNTIME_ARN (see docs/milestone-6/AI_Operations.md)
+#   reverse-proxy: SOC_UI_BIND_IP, certificate + key in /etc/soc/tls (see docs/milestone-7/Frontend_Operations.md)
+#   report-worker: SOC_REPORT_BUCKET, SOC_REPORT_QUEUE_URL; backend: SOC_REPORTS_ENABLED, SOC_MONITORED_RESOURCES
+#     (see docs/milestone-8/Reporting_and_Monitoring_Operations.md)
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 512 # a runaway or hostile process cannot exhaust the host's process table
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+  init: true
+
+# AWS service endpoint addresses. Needed when the VPC interface endpoints are created without private DNS
+# (the Terraform default): each value is that endpoint's https URL. Left empty, the SDK uses the public
+# regional name, which only works with private DNS or another approved route. Every service that calls AWS
+# gets the same set; the AWS SDK reads AWS_ENDPOINT_URL_<SERVICE> itself.
+x-aws-endpoints: &aws-endpoints
+  SOC_KINESIS_ENDPOINT_URL: ${SOC_KINESIS_ENDPOINT_URL:-}
+  AWS_ENDPOINT_URL_KINESIS: ${SOC_KINESIS_ENDPOINT_URL:-}
+  AWS_ENDPOINT_URL_CLOUDWATCH: ${AWS_ENDPOINT_URL_CLOUDWATCH:-}
+  AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS:-}
+  AWS_ENDPOINT_URL_SNS: ${AWS_ENDPOINT_URL_SNS:-}
+  AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-}
+  AWS_ENDPOINT_URL_BEDROCK_AGENTCORE: ${AWS_ENDPOINT_URL_BEDROCK_AGENTCORE:-}
+
+services:
+  # --- Milestone 2 -----------------------------------------------------------------------------
+  collector:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/collector:${SOC_IMAGE_TAG}
+    command: ["soc_collector.receiver"]
+    user: "2001:2001"
+    group_add: ["2100"] # soc-spool: shared spool directory
+    environment:
+      SOC_COLLECTOR_PORT: ${SOC_COLLECTOR_PORT}
+      SOC_FAZ_SOURCES: ${SOC_FAZ_SOURCES}
+      SOC_FRAMING: ${SOC_FRAMING:-auto}
+      SOC_SPOOL_DIR: /spool
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_TLS_CERT: ${SOC_TLS_CERT:-}
+      SOC_TLS_KEY: ${SOC_TLS_KEY:-}
+      SOC_TLS_CLIENT_CA: ${SOC_TLS_CLIENT_CA:-}
+      SOC_ALLOW_PLAINTEXT: ${SOC_ALLOW_PLAINTEXT:-false}
+      SOC_SOCKET_RCVBUF: ${SOC_SOCKET_RCVBUF:-0}
+    ports:
+      # Listener for FortiAnalyzer. Reachability is restricted to the registered FAZ
+      # addresses by the security group AND re-checked by the receiver.
+      - "${SOC_COLLECTOR_PORT}:${SOC_COLLECTOR_PORT}/tcp"
+    volumes:
+      - spool:/spool
+      - /etc/soc/tls:/tls:ro
+    networks: [ingest]
+    # The receiver holds no AWS permissions and has no route to AWS APIs.
+    # Highest priority tier: reserved first, last to be killed under memory pressure.
+    cpus: 4.0
+    cpu_shares: 4096
+    mem_limit: 8g
+    mem_reservation: 2g
+    oom_score_adj: -500
+    stop_grace_period: 45s # receiver drains in-flight data to the spool on SIGTERM
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  kinesis-publisher:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/collector:${SOC_IMAGE_TAG}
+    command: ["soc_collector.publisher"]
+    user: "2002:2002"
+    group_add: ["2100"]
+    environment:
+      SOC_KINESIS_STREAM: ${SOC_KINESIS_STREAM}
+      AWS_REGION: ${AWS_REGION}
+      SOC_SPOOL_DIR: /spool
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      <<: *aws-endpoints
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Collector
+      SOC_PUBLISH_RATE_BYTES_PER_SEC: ${SOC_PUBLISH_RATE_BYTES_PER_SEC:-0}
+      SOC_SPOOL_RETAIN_PUBLISHED_BYTES: ${SOC_SPOOL_RETAIN_PUBLISHED_BYTES:-0}
+    volumes:
+      - spool:/spool
+      # Short-lived credentials for the collector-publisher role only (host credential broker).
+      - /run/soc/creds/kinesis-publisher:/run/creds:ro
+    networks: [aws-egress]
+    depends_on:
+      collector:
+        condition: service_started
+    cpus: 2.0
+    cpu_shares: 2048
+    mem_limit: 4g
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  # --- Milestone 4 -----------------------------------------------------------------------------
+  backend:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/backend:${SOC_IMAGE_TAG}
+    user: "2004:2004" # soc-api
+    environment: &backend-env
+      <<: *aws-endpoints
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_PUBLIC_BASE_URL: ${SOC_PUBLIC_BASE_URL}
+      # Database: IAM token login as soc_api over verified TLS. No password is stored anywhere.
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_api
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      # Single sign-on. Values come from the identity provider owner; none are assumed here.
+      SOC_OIDC_ISSUER: ${SOC_OIDC_ISSUER}
+      SOC_OIDC_CLIENT_ID: ${SOC_OIDC_CLIENT_ID}
+      SOC_OIDC_REDIRECT_URI: ${SOC_PUBLIC_BASE_URL}/api/v1/auth/callback
+      SOC_OIDC_CLIENT_SECRET_FILE: ${SOC_OIDC_CLIENT_SECRET_FILE:-}
+      SOC_OIDC_GROUPS_CLAIM: ${SOC_OIDC_GROUPS_CLAIM:-groups}
+      SOC_OIDC_GROUP_ROLE_MAP: ${SOC_OIDC_GROUP_ROLE_MAP:-{}}
+      SOC_BOOTSTRAP_ADMIN_SUBJECTS: ${SOC_BOOTSTRAP_ADMIN_SUBJECTS:-}
+      SOC_TRUSTED_PROXY_HOPS: "1" # the reverse proxy on this host (Milestone 7)
+      SOC_API_DOCS_ENABLED: ${SOC_API_DOCS_ENABLED:-false}
+      # Event search. Empty: the API answers 503 event_store_not_configured instead of empty results.
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      # AI investigation requests. false: the API answers 503 ai_not_configured. Set true only when ai-worker runs.
+      SOC_AI_ENABLED: ${SOC_AI_ENABLED:-false}
+      SOC_AI_DAILY_LIMIT: ${SOC_AI_DAILY_LIMIT:-200}
+      # Reports. false: the API answers 503 report_worker_not_configured. Set true only when report-worker runs.
+      SOC_REPORTS_ENABLED: ${SOC_REPORTS_ENABLED:-false}
+      SOC_REPORT_BUCKET: ${SOC_REPORT_BUCKET:-}
+      # Health page metrics: the Terraform output monitored_resources_json. Empty: the page shows "No data".
+      SOC_MONITORED_RESOURCES: ${SOC_MONITORED_RESOURCES:-}
+    volumes:
+      # Short-lived credentials for the backend role only (rds-db:connect as soc_api).
+      - /run/soc/creds/backend:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro # Amazon RDS certificate bundle
+      - /etc/soc/secrets/backend:/run/secrets:ro # OIDC client secret file, if the client is confidential
+    # No published port: only the reverse proxy reaches the API, over the internal "app" network.
+    # "aws-egress" gives the route to the database and to the identity provider.
+    networks: [app, aws-egress]
+    cpus: 2.0
+    cpu_shares: 1024
+    mem_limit: 2g
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  # One-shot schema migration:  docker compose --profile migrate run --rm db-migrate
+  db-migrate:
+    <<: *hardened
+    mem_limit: 512m
+    cpus: 1.0
+    profiles: ["migrate"]
+    restart: "no"
+    image: ${SOC_IMAGE_REGISTRY}/backend:${SOC_IMAGE_TAG}
+    user: "2004:2004"
+    working_dir: /app/database
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *backend-env
+      SOC_DB_USER: soc_migrator # schema owner; used only by this job
+    volumes:
+      - /run/soc/creds/db-migrator:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+
+  # --- Milestone 5 -----------------------------------------------------------------------------
+  # Deterministic detection: stream -> rules -> incidents -> alerts. No AI, no OpenSearch dependency.
+  detection-worker:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.detection.worker"]
+    user: "2003:2003" # soc-detect
+    environment: &worker-env
+      <<: *aws-endpoints
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_KINESIS_STREAM: ${SOC_KINESIS_STREAM}
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_worker
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      # observe: record detections only. enforce: also create incidents and alerts. Start with observe.
+      SOC_DETECTION_MODE: ${SOC_DETECTION_MODE:-observe}
+      SOC_PUBLIC_BASE_URL: ${SOC_PUBLIC_BASE_URL}
+      # Empty topic: alerts are recorded as "suppressed" and nothing is sent.
+      SOC_ALERT_TOPIC_ARN: ${SOC_ALERT_TOPIC_ARN:-}
+      SOC_ALERT_ESCALATION_TOPIC_ARN: ${SOC_ALERT_ESCALATION_TOPIC_ARN:-}
+      SOC_ALERT_MIN_SEVERITY: ${SOC_ALERT_MIN_SEVERITY:-high}
+      SOC_ALERT_MAX_PER_10MIN: ${SOC_ALERT_MAX_PER_10MIN:-30}
+      # Minutes an unacknowledged incident waits before the escalation topic is notified.
+      SOC_ESCALATE_CRITICAL_MINUTES: ${SOC_ESCALATE_CRITICAL_MINUTES:-15}
+      SOC_ESCALATE_HIGH_MINUTES: ${SOC_ESCALATE_HIGH_MINUTES:-60}
+      # Which AI investigation outcomes are announced on the alert topic. Empty: none.
+      SOC_AI_NOTIFY: ${SOC_AI_NOTIFY:-completed,failed}
+      # Empty: no AI investigation is requested automatically. Example: "critical,high".
+      SOC_AI_AUTO_SEVERITIES: ${SOC_AI_AUTO_SEVERITIES:-}
+      SOC_AI_AUTO_DAILY_LIMIT: ${SOC_AI_AUTO_DAILY_LIMIT:-100}
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Detection
+    volumes:
+      - /run/soc/creds/detection-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 4.0
+    cpu_shares: 2048
+    mem_limit: 8g
+    stop_grace_period: 30s
+    healthcheck: &worker-health
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('SOC_HEALTH_PORT', '9103') + '/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+
+  # Search copy of the stream (7 days). Independent of detection: if this stops, detection continues.
+  opensearch-indexer:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.indexer.worker"]
+    user: "2010:2010" # soc-indexer
+    environment:
+      <<: *worker-env
+      SOC_DB_USER: soc_indexer # checkpoints and dead letters only
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      SOC_INDEX_STORE_RAW: ${SOC_INDEX_STORE_RAW:-true}
+      SOC_HEALTH_PORT: "9104"
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Indexer
+    volumes:
+      - /run/soc/creds/opensearch-indexer:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 2.0
+    cpu_shares: 1024
+    mem_limit: 4g
+    stop_grace_period: 30s
+    healthcheck: *worker-health
+
+  # --- Milestone 6 -----------------------------------------------------------------------------
+  # AI investigation queue worker: PostgreSQL outbox -> SQS -> InvokeAgentRuntime -> stored result.
+  # It holds no model, event-store or archive permission; the agent runs in Bedrock AgentCore Runtime.
+  # Detection, incidents and alerts do not depend on this service.
+  ai-worker:
+    <<: *hardened
+    profiles: ["ai"] # start only after the model and runtime are approved: docker compose --profile ai up -d ai-worker
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_ai.worker"]
+    user: "2005:2005" # soc-ai
+    environment:
+      <<: *aws-endpoints
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_ai
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_HEALTH_PORT: "9105"
+      SOC_AI_QUEUE_URL: ${SOC_AI_QUEUE_URL:-}
+      SOC_AI_RUNTIME_ARN: ${SOC_AI_RUNTIME_ARN:-}
+      SOC_AI_RUNTIME_QUALIFIER: ${SOC_AI_RUNTIME_QUALIFIER:-live}
+      SOC_AI_INVOKE_TIMEOUT_SECONDS: ${SOC_AI_INVOKE_TIMEOUT_SECONDS:-300}
+      SOC_AI_MAX_ATTEMPTS: ${SOC_AI_MAX_ATTEMPTS:-2}
+      # Model prices per million tokens, for the cost estimate stored with each investigation.
+      # Empty: no estimate is stored. Take the values from the current Bedrock price list.
+      SOC_AI_PRICE_INPUT_PER_MTOK: ${SOC_AI_PRICE_INPUT_PER_MTOK:-}
+      SOC_AI_PRICE_OUTPUT_PER_MTOK: ${SOC_AI_PRICE_OUTPUT_PER_MTOK:-}
+      SOC_CLOUDWATCH_NAMESPACE: SOC/AI
+    volumes:
+      - /run/soc/creds/ai-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 0.5
+    cpu_shares: 256
+    mem_limit: 512m
+    stop_grace_period: 30s
+    healthcheck: *worker-health
+
+  # --- Milestone 8 -----------------------------------------------------------------------------
+  # Scheduled and on-demand reports (PDF, CSV, Excel) into the reports bucket.
+  report-worker:
+    <<: *hardened
+    profiles: ["reports"] # start after the bucket and queue exist: docker compose --profile reports up -d report-worker
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.reports.worker"]
+    user: "2006:2006" # soc-report
+    environment:
+      <<: *aws-endpoints
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_report
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_HEALTH_PORT: "9106"
+      SOC_REPORT_BUCKET: ${SOC_REPORT_BUCKET:-}
+      # Scheduler ticks. Empty: the worker checks schedules on its own timer every 5 minutes instead.
+      SOC_REPORT_QUEUE_URL: ${SOC_REPORT_QUEUE_URL:-}
+      # Calendar used for "yesterday", "last week" and "last month" in reports.
+      SOC_REPORT_TIMEZONE: ${SOC_REPORT_TIMEZONE:-Asia/Kolkata}
+      # Daily event counts are copied from the search store. Empty: reports state "no statistics".
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      SOC_EVENT_RETENTION_DAYS: ${SOC_EVENT_RETENTION_DAYS:-7}
+      # Archive health section. Empty: the section says it is not available.
+      SOC_FIREHOSE_STREAM: ${SOC_FIREHOSE_STREAM:-}
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Reports
+    volumes:
+      - /run/soc/creds/report-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 1.0
+    cpu_shares: 256
+    mem_limit: 1g
+    stop_grace_period: 60s
+    healthcheck: *worker-health
+
+  # Host, application and platform gauges to CloudWatch (namespace SOC/Platform). Sends no alerts
+  # itself: CloudWatch alarms on these metrics notify the operations topic.
+  health-worker:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.health.worker"]
+    user: "2007:2007" # soc-health
+    environment:
+      <<: *aws-endpoints
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_health
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_HEALTH_PORT: "9107"
+      SOC_HEALTH_API_URL: http://backend:8000/api/v1/health
+      SOC_HEALTH_FRONTEND_URL: http://frontend:8080/healthz
+      # Any directory on a volume reports that volume's usage. Both are mounted read-only.
+      SOC_HEALTH_ROOT_PATH: /probe/root
+      SOC_HEALTH_DATA_PATH: /probe/data
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Platform
+    volumes:
+      - /run/soc/creds/health-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+      - /etc/soc/health-probe:/probe/root:ro # empty directory on the root volume
+      - /var/lib/soc/appdata/health-probe:/probe/data:ro # empty directory on the application data volume
+    networks: [app, aws-egress]
+    cpus: 0.25
+    cpu_shares: 128
+    mem_limit: 256m
+    stop_grace_period: 15s
+    healthcheck: *worker-health
+
+  # One-shot OpenSearch set-up (index template, 7-day retention, access roles):
+  #   docker compose --profile setup run --rm opensearch-setup --security
+  opensearch-setup:
+    <<: *hardened
+    mem_limit: 512m
+    cpus: 1.0
+    profiles: ["setup"]
+    restart: "no"
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    entrypoint: ["python", "-m", "soc_workers.indexer.setup"]
+    command: []
+    user: "2010:2010"
+    environment:
+      <<: *aws-endpoints
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      SOC_INDEX_SHARDS: ${SOC_INDEX_SHARDS:-3}
+      SOC_INDEX_REPLICAS: ${SOC_INDEX_REPLICAS:-1}
+      SOC_EVENT_RETENTION_DAYS: "7"
+      SOC_INDEXER_ROLE_ARN: ${SOC_INDEXER_ROLE_ARN:-}
+      SOC_READER_ROLE_ARN: ${SOC_READER_ROLE_ARN:-}
+    volumes:
+      - /run/soc/creds/opensearch-admin:/run/creds:ro
+    networks: [aws-egress]
+
+  # --- Milestone 7 -----------------------------------------------------------------------------
+  # Static files of the web interface. No published port, no AWS access, no secrets.
+  frontend:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/frontend:${SOC_IMAGE_TAG}
+    user: "2008:2008" # soc-web
+    networks: [app]
+    cpus: 0.5
+    cpu_shares: 256
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # The only published port of the interface: TLS, security headers, request limits.
+  # /api/ goes to the backend, everything else to the frontend container.
+  reverse-proxy:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/reverse-proxy:${SOC_IMAGE_TAG}
+    user: "2009:2009" # soc-proxy
+    ports:
+      # Bound to the host's PRIVATE address only. Reachable from var.ui_client_cidrs (security group), never 0.0.0.0.
+      - "${SOC_UI_BIND_IP:?set SOC_UI_BIND_IP to the host private IP}:443:8443"
+    volumes:
+      # tls.crt and tls.key, readable by UID 2009 only. Their source (internal CA / ACM export) is an open decision.
+      - /etc/soc/tls:/etc/soc/tls:ro
+    networks: [edge, app]
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    cpus: 1.0
+    cpu_shares: 512
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:8443/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+networks:
+  ingest: {} # collector listener only
+  edge: {} # reverse-proxy published port (HTTPS from the corporate range)
+  aws-egress: {} # services that call AWS APIs through VPC endpoints
+  app: # reverse-proxy <-> frontend/backend (Milestone 4/7)
+    internal: true
+  data: # workers/backend <-> data-store clients (Milestone 4+)
+    internal: true
+
+volumes:
+  spool:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/soc/spool
+  appdata:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/soc/appdata

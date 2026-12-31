@@ -1,0 +1,25 @@
+[project]
+name = "soc-backend"
+version = "0.1.0"
+description = "FAZ-SOC backend API: OIDC single sign-on, role-based access control, incidents, inventory, audit trail"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.170.8",
+    "uvicorn==0.37.0",
+    "SQLAlchemy==2.0.59",
+    "psycopg[binary]==3.2.13",
+    "alembic==1.16.5",
+    "PyJWT[crypto]==2.15.1",
+    "httpx==0.28.1",
+    "boto3==1.45.11",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["soc_backend*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning:starlette.testclient", "ignore::DeprecationWarning:alembic.config"]

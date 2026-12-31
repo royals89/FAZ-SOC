@@ -6,6 +6,7 @@
 !*.tfvars.example
 crash.log
 *.tfplan
+backend.hcl
 # Secrets / env
 .env
 .env.*
@@ -19,6 +20,8 @@ __pycache__/
 venv/
 node_modules/
 dist/
+test-results/
+playwright-report/
 .pytest_cache/
 # Discovery output (contains account-specific inventory — review before committing)
 discovery-output/
@@ -26,3 +29,8 @@ discovery-output/
 .DS_Store
 .idea/
 .vscode/
+*.egg-info/
+
+# Local package builds
+build/
+deployment/images/build-*.txt.tmp

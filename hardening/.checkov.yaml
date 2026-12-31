@@ -1,0 +1,21 @@
+# Checkov configuration for `make security-scan`. Every skip is a reviewed decision; the reason is
+# in docs/milestone-9/Security_Hardening.md section 4. Remove a skip when its reason no longer holds.
+quiet: true
+compact: true
+skip-download: true      # no call to the vendor's API; all checks run locally
+skip-check:
+  - CKV_AWS_338   # log retention is a variable (default below one year); the owner sets it for their compliance rule
+  - CKV_AWS_109   # KMS key policies: the account-root statement is the standard delegation to IAM
+  - CKV_AWS_111   # same
+  - CKV_AWS_356   # same
+  - CKV_AWS_318   # OpenSearch dedicated masters: count is a variable, default 3; the check cannot resolve it
+  - CKV2_AWS_59   # same
+  - CKV_AWS_317   # OpenSearch audit logging is configured through log_publishing_options driven by a variable
+  - CKV_AWS_297   # EventBridge Scheduler: the payload is a constant, non-sensitive tick message
+  - CKV2_AWS_62   # S3 event notifications are not used by this design
+  - CKV_AWS_144   # S3 cross-region replication: single-region design (data residency in ap-south-1)
+  - CKV_AWS_21    # versioning on the Athena results bucket: short-lived query output
+  - CKV2_AWS_5    # security groups are attached in other modules; the check does not follow module boundaries
+  - CKV_AWS_18    # Terraform state bucket (bootstrap): created before any log bucket exists; the application buckets do log access
+  - CKV2_AWS_64   # Terraform state key (bootstrap) uses the default key policy, which delegates to IAM in the same account
+  - CKV_DOCKER_2  # health checks are defined per service in docker-compose.yml

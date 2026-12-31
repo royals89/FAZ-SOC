@@ -1,0 +1,4 @@
+# One IP address per line. Lines starting with # are ignored.
+# This list ships with NO real indicators. Fill it only from an approved threat-intelligence source.
+# The single entry below is a self-test value from the RFC 5737 documentation range (never routed on the Internet).
+192.0.2.66

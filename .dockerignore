@@ -1,0 +1,14 @@
+# Build context for the images built from the repository root (backend, workers, ai-agent).
+# Everything is excluded, then only what those Dockerfiles copy is allowed back in.
+*
+!backend/
+!collector/
+!workers/
+!ai/
+!database/
+!detection-rules/
+**/tests
+**/__pycache__
+**/*.egg-info
+**/build
+**/.pytest_cache

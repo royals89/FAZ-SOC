@@ -1,0 +1,40 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: admin.login_from_public_address
+name: Firewall administrator login from a public address
+description: A firewall administrator logged in successfully from an address outside the private ranges.
+category: admin_login
+severity: high
+confidence: medium
+type: single
+match:
+  all:
+  - field: message_id
+    op: eq
+    value: 32001
+  - field: src_ip
+    op: not_cidr
+    value: private
+group_by:
+- device_id
+- user
+- src_ip
+window_seconds: 3600
+suppress_seconds: 3600
+enabled: true
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: UNVERIFIED against real FortiAnalyzer 7.6.9 output. Keys on FortiOS message IDs from the FortiOS 7.6.4 Log Reference. If administrators
+  legitimately connect from public addresses this needs an allow-list.
+tests:
+- name: login from a public address
+  events:
+  - at: 0
+    raw: logid="0100032001" type="event" subtype="system" devid="FGTESTSN00000001" user="admin" srcip=203.0.113.9 status="success"
+  expect_detections: 1
+- name: login from an internal address
+  events:
+  - at: 0
+    raw: logid="0100032001" type="event" subtype="system" devid="FGTESTSN00000001" user="admin" srcip=10.1.1.9 status="success"
+  expect_detections: 0

@@ -1,0 +1,50 @@
+# Copy to terraform.tfvars (git-ignored) and fill in from the read-only discovery
+# output. Every value in <angle brackets> is a placeholder - nothing here is real.
+
+expected_account_id = "<12-digit account id>"
+owner               = "<team name>"
+cost_center         = "<cost center>"
+
+# Existing VPC that is routable from the FortiAnalyzer networks over the existing Direct Connect.
+vpc_id = "<vpc-xxxxxxxx>"
+
+# Option A: reuse existing private subnets
+existing_private_subnet_ids = ["<subnet-xxxxxxxx>", "<subnet-yyyyyyyy>"]
+
+# Option B: add private subnets to the existing VPC, associated with EXISTING route tables
+# new_private_subnets = {
+#   a = { cidr_block = "<cidr>", availability_zone = "ap-south-1a", route_table_id = "<rtb-xxxxxxxx>" }
+#   b = { cidr_block = "<cidr>", availability_zone = "ap-south-1b", route_table_id = "<rtb-yyyyyyyy>" }
+# }
+
+host_subnet_index = 0
+
+# One entry per FortiAnalyzer: forwarding source address as a /32
+faz_source_cidrs = {
+  "<faz-id-1>" = "<x.x.x.x/32>"
+  "<faz-id-2>" = "<x.x.x.x/32>"
+}
+
+# Port agreed with the FAZ owner (1024-65535)
+collector_port = <port>
+
+# Corporate ranges allowed to reach the SOC UI over HTTPS
+ui_client_cidrs = ["<cidr>"]
+
+# Optional overrides
+# instance_type     = "r7i.2xlarge"
+# ami_id            = "<ami-xxxxxxxx>"
+# spool_volume_gb   = 500
+# appdata_volume_gb = 100
+
+# Database (Milestone 4). Needs private subnets in at least two Availability Zones.
+# db_instance_class = "db.m7g.large"
+# db_multi_az       = true
+
+# AI investigation (Milestone 6). Leave all of this unset until the model has been discovered,
+# evaluated and approved; the queue, roles and security group are created either way, the
+# AgentCore runtime only when ai_runtime_image is set.
+# ai_runtime_image       = "<account>.dkr.ecr.ap-south-1.amazonaws.com/soc-prod/ai-agent:<tag>"
+# ai_model_id            = "<inference profile or model ID from: aws bedrock list-inference-profiles --region ap-south-1>"
+# ai_model_resource_arns = ["<inference-profile ARN>", "<foundation-model ARN for each Region the profile routes to>"]
+# ai_alarm_topic_arns    = ["<SNS topic ARN>"]

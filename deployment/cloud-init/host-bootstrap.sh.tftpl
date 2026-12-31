@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# SOC shared host bootstrap (Ubuntu 24.04). Rendered by Terraform, run once by cloud-init.
+# Idempotent: safe to re-run by hand.
+# STATUS: NOT TESTED on a real instance yet (no deployment has been approved).
+set -euo pipefail
+exec > >(tee -a /var/log/soc-bootstrap.log) 2>&1
+echo "== soc host bootstrap start $(date -u +%FT%TZ)"
+
+# --- 1. Service accounts: one unprivileged user per container workload --------
+uid=2001
+for u in ${service_users}; do
+  if ! id "$u" >/dev/null 2>&1; then
+    groupadd --gid "$uid" "$u"
+    useradd --uid "$uid" --gid "$uid" --no-create-home --shell /usr/sbin/nologin "$u"
+  fi
+  uid=$((uid + 1))
+done
+
+# Shared group for the collector spool (receiver writes, publisher reads/prunes).
+if ! getent group soc-spool >/dev/null; then groupadd --gid 2100 soc-spool; fi
+usermod -a -G soc-spool soc-collector
+usermod -a -G soc-spool soc-publisher
+
+# --- 2. Data volumes: locate by EBS volume ID, format only if blank, mount ----
+mount_volume() {
+  local vol_id="$1" mount_point="$2" owner="$3" group="$4" mode="$5"
+  local dev
+  dev="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$(echo "$vol_id" | tr -d '-')"
+  for _ in $(seq 1 60); do
+    if [ -e "$dev" ]; then break; fi
+    sleep 5
+  done
+  if [ ! -e "$dev" ]; then
+    echo "ERROR: volume $vol_id not attached after 5 minutes"
+    return 1
+  fi
+  if blkid "$dev" >/dev/null 2>&1; then
+    echo "Volume $vol_id already has a filesystem - NOT formatting"
+  else
+    echo "Formatting blank volume $vol_id"
+    mkfs.ext4 -m 1 -L "$(basename "$mount_point")" "$dev"
+  fi
+  mkdir -p "$mount_point"
+  local uuid
+  uuid="$(blkid -s UUID -o value "$dev")"
+  if ! grep -q "$uuid" /etc/fstab; then
+    echo "UUID=$uuid $mount_point ext4 defaults,noatime,nofail,x-systemd.device-timeout=300 0 2" >> /etc/fstab
+  fi
+  if ! mountpoint -q "$mount_point"; then mount "$mount_point"; fi
+  chown "$owner:$group" "$mount_point"
+  chmod "$mode" "$mount_point"
+}
+%{ for name, m in mounts ~}
+mount_volume "${m.volume_id}" "${m.mount_point}" "${m.owner}" "${m.group}" "${m.mode}"
+%{ endfor ~}
+
+# --- 3. Docker Engine + Compose plugin (Docker's official apt repository) -----
+# Needs outbound access to download.docker.com and the Ubuntu archive (proxy,
+# NAT or an internal mirror) - see docs/milestone-1 open items. If unreachable,
+# this step fails loudly; nothing is skipped silently.
+if ! command -v docker >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update
+  apt-get install -y ca-certificates curl
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $codename stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update
+  apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+fi
+
+install -m 0755 -d /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+${docker_daemon_json}
+JSON
+systemctl enable docker
+systemctl restart docker
+
+# --- 4. Application directories -------------------------------------------------
+install -d -m 0750 -o root -g root /opt/soc /opt/soc/bin /etc/soc /etc/soc/tls
+cat > /etc/soc/host.env <<'ENV'
+SOC_ENVIRONMENT=${environment}
+AWS_REGION=${region}
+SOC_COLLECTOR_PORT=${collector_port}
+ENV
+chmod 0640 /etc/soc/host.env
+
+echo "== soc host bootstrap done $(date -u +%FT%TZ)"

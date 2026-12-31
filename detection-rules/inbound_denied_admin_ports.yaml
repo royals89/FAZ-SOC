@@ -1,0 +1,65 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: inbound.denied_admin_ports
+name: Repeated inbound attempts on remote-administration ports
+description: A public address was repeatedly denied when connecting to internal hosts on remote-administration or database ports.
+category: inbound_attempts
+severity: medium
+confidence: medium
+type: threshold
+match:
+  all:
+  - field: event_type
+    op: eq
+    value: traffic
+  - field: action
+    op: eq
+    value: deny
+  - field: src_ip
+    op: not_cidr
+    value: private
+  - field: dst_ip
+    op: cidr
+    value: private
+  - field: dst_port
+    op: in
+    value:
+    - 22
+    - 23
+    - 445
+    - 1433
+    - 3306
+    - 3389
+    - 5900
+group_by:
+- src_ip
+threshold: 20
+window_seconds: 300
+suppress_seconds: 1800
+enabled: true
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: UNVERIFIED against real FortiAnalyzer 7.6.9 output. Action value 'deny', port list and threshold are hypotheses.
+tests:
+- name: 20 RDP attempts from a public address
+  events:
+  - at: 0
+    every: 5
+    count: 20
+    raw: type="traffic" subtype="forward" logid="0000000013" devid="FGTESTSN00000001" srcip=203.0.113.9 dstip=10.1.1.{i} dstport=3389 action="deny"
+  expect_detections: 1
+- name: same from an internal address
+  events:
+  - at: 0
+    every: 5
+    count: 20
+    raw: type="traffic" subtype="forward" logid="0000000013" devid="FGTESTSN00000001" srcip=10.9.9.9 dstip=10.1.1.{i} dstport=3389 action="deny"
+  expect_detections: 0
+- name: denied web traffic is not counted
+  events:
+  - at: 0
+    every: 5
+    count: 20
+    raw: type="traffic" subtype="forward" logid="0000000013" devid="FGTESTSN00000001" srcip=203.0.113.9 dstip=10.1.1.5 dstport=443 action="deny"
+  expect_detections: 0

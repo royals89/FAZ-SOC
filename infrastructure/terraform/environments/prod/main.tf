@@ -174,3 +174,102 @@ module "host" {
   # Single shared host = single point of failure (POC). See docs/milestone-0/06_Architecture.md.
   tags = { Role = "collector+application", Criticality = "poc-single-point-of-failure" }
 }
+
+# =============================================================================
+# Milestone 3 — streaming and archive
+#   collector publisher -> Kinesis stream -> Firehose -> S3 raw archive (90 days)
+#   Glue table + Athena workgroup for bounded queries over the archive
+# =============================================================================
+
+locals {
+  raw_prefix_root = "raw/source=fortianalyzer/"
+
+  bucket_names = {
+    raw            = "${local.name_prefix}-raw-archive-${local.account_id}"
+    athena_results = "${local.name_prefix}-athena-results-${local.account_id}"
+    access_logs    = "${local.name_prefix}-s3-access-logs-${local.account_id}"
+  }
+}
+
+module "kinesis" {
+  source = "../../modules/kinesis"
+
+  stream_name         = var.kinesis_stream_name
+  kms_key_arn         = module.kms.key_arns["data"]
+  stream_mode         = var.kinesis_stream_mode
+  shard_count         = var.kinesis_shard_count
+  retention_hours     = var.kinesis_retention_hours
+  shard_level_metrics = var.kinesis_shard_level_metrics
+}
+
+module "s3" {
+  source = "../../modules/s3"
+
+  access_log_bucket_key = "access_logs"
+
+  buckets = {
+    raw = {
+      name                          = local.bucket_names.raw
+      kms_key_arn                   = module.kms.key_arns["data"]
+      versioning                    = true
+      expire_days                   = var.raw_archive_retention_days
+      noncurrent_expire_days        = 7
+      ia_transition_days            = var.raw_archive_ia_transition_days
+      deny_object_delete            = true
+      delete_allowed_principal_arns = var.archive_delete_allowed_principal_arns
+    }
+    athena_results = {
+      name        = local.bucket_names.athena_results
+      kms_key_arn = module.kms.key_arns["data"]
+      expire_days = 30
+    }
+    # SSE-S3: written by the S3 log delivery service. Contains request metadata, not log content.
+    access_logs = {
+      name        = local.bucket_names.access_logs
+      expire_days = var.access_log_retention_days
+    }
+  }
+}
+
+module "firehose" {
+  source = "../../modules/firehose"
+
+  name                       = "${local.name_prefix}-raw-archive"
+  kinesis_stream_arn         = module.kinesis.stream_arn
+  stream_kms_key_arn         = module.kms.key_arns["data"]
+  bucket_arn                 = module.s3.bucket_arns["raw"]
+  bucket_kms_key_arn         = module.kms.key_arns["data"]
+  logs_kms_key_arn           = module.kms.key_arns["logs"]
+  prefix_root                = local.raw_prefix_root
+  buffering_size_mb          = var.firehose_buffering_size_mb
+  buffering_interval_seconds = var.firehose_buffering_interval_seconds
+}
+
+module "glue_athena" {
+  source = "../../modules/glue-athena"
+
+  database_name  = "soc_${var.environment}"
+  workgroup_name = local.name_prefix
+  # Names (not module.s3 outputs) so the table location is known at plan time and can be tested.
+  raw_bucket_name                = local.bucket_names.raw
+  raw_prefix_root                = local.raw_prefix_root
+  results_bucket_name            = local.bucket_names.athena_results
+  results_kms_key_arn            = module.kms.key_arns["data"]
+  bytes_scanned_cutoff_per_query = var.athena_bytes_scanned_cutoff_per_query
+
+  depends_on = [module.s3]
+}
+
+# Creates nothing by default. See the change-control notes in the module and
+# docs/milestone-3/Milestone_3_Report.md before setting any of these variables.
+module "vpc_endpoints" {
+  source = "../../modules/vpc-endpoints"
+
+  name_prefix                = local.name_prefix
+  vpc_id                     = var.vpc_id
+  subnet_ids                 = [for s in module.network.private_subnets : s.id]
+  security_group_ids         = [module.network.endpoints_security_group_id]
+  interface_services         = var.interface_endpoint_services
+  private_dns_enabled        = var.endpoint_private_dns_enabled
+  s3_gateway_route_table_ids = var.s3_gateway_route_table_ids
+}

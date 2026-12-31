@@ -83,6 +83,9 @@ services:
       SOC_SPOOL_DIR: /spool
       SOC_HEALTH_HOST: 0.0.0.0
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      # VPC endpoint URLs, needed when the endpoints are created without private DNS (the default).
+      SOC_KINESIS_ENDPOINT_URL: ${SOC_KINESIS_ENDPOINT_URL:-}
+      AWS_ENDPOINT_URL_CLOUDWATCH: ${AWS_ENDPOINT_URL_CLOUDWATCH:-}
       SOC_CLOUDWATCH_NAMESPACE: SOC/Collector
       SOC_PUBLISH_RATE_BYTES_PER_SEC: ${SOC_PUBLISH_RATE_BYTES_PER_SEC:-0}
       SOC_SPOOL_RETAIN_PUBLISHED_BYTES: ${SOC_SPOOL_RETAIN_PUBLISHED_BYTES:-0}

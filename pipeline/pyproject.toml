@@ -1,0 +1,15 @@
+[project]
+name = "soc-pipeline"
+version = "0.1.0"
+description = "FAZ-SOC pipeline tools: raw archive reader and end-to-end verification"
+requires-python = ">=3.11"
+dependencies = ["boto3==1.45.11"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "moto>=5"]
+
+[tool.setuptools.packages.find]
+include = ["soc_pipeline*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

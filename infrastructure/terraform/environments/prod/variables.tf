@@ -141,3 +141,87 @@ variable "ecr_repositories" {
   type    = set(string)
   default = ["frontend", "backend", "collector", "worker", "reverse-proxy", "ai-agent"]
 }
+
+# --- Milestone 3: streaming and archive ---------------------------------------
+variable "kinesis_stream_mode" {
+  type    = string
+  default = "PROVISIONED"
+}
+
+variable "kinesis_shard_count" {
+  description = "Sizing hypothesis (6) until real event sizes and rates are measured."
+  type        = number
+  default     = 6
+}
+
+variable "kinesis_retention_hours" {
+  description = "Replay window of the stream. 168 h (7 days) is the costed default."
+  type        = number
+  default     = 168
+}
+
+variable "kinesis_shard_level_metrics" {
+  description = "Enhanced per-shard metrics, billed per metric. Off by default."
+  type        = set(string)
+  default     = []
+}
+
+variable "raw_archive_retention_days" {
+  description = "Days raw archive objects are kept. The project brief sets 90."
+  type        = number
+  default     = 90
+  validation {
+    condition     = var.raw_archive_retention_days >= 90
+    error_message = "The raw archive must be kept for at least 90 days (project brief)."
+  }
+}
+
+variable "raw_archive_ia_transition_days" {
+  description = "Move raw objects to S3 Standard-IA after this many days (30 or more). Null keeps them in S3 Standard."
+  type        = number
+  default     = null
+}
+
+variable "archive_delete_allowed_principal_arns" {
+  description = "Break-glass principals allowed to delete raw archive objects by API. Empty = nobody; only lifecycle expiration removes objects."
+  type        = list(string)
+  default     = []
+}
+
+variable "access_log_retention_days" {
+  type    = number
+  default = 90
+}
+
+variable "firehose_buffering_size_mb" {
+  type    = number
+  default = 128
+}
+
+variable "firehose_buffering_interval_seconds" {
+  type    = number
+  default = 300
+}
+
+variable "athena_bytes_scanned_cutoff_per_query" {
+  type    = number
+  default = 10737418240
+}
+
+variable "interface_endpoint_services" {
+  description = "Interface endpoints to create. Empty by default: which endpoints already exist in the VPC is unknown until the read-only discovery has been run."
+  type        = set(string)
+  default     = []
+}
+
+variable "endpoint_private_dns_enabled" {
+  description = "Changes AWS service name resolution for the whole VPC. Needs explicit approval."
+  type        = bool
+  default     = false
+}
+
+variable "s3_gateway_route_table_ids" {
+  description = "Adds S3 gateway routes to these existing route tables. Needs explicit approval."
+  type        = list(string)
+  default     = []
+}

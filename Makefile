@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -34,3 +34,6 @@ collector-test: ## Collector unit, integration and failure tests (synthetic data
 
 collector-bench: ## Collector throughput benchmark (synthetic data, loopback, no AWS)
 	cd collector && python tests/perf/bench.py --seconds 10
+
+pipeline-test: ## Archive reader/verification tests and the offline end-to-end chain (moto + simulated Firehose)
+	cd pipeline && python -m pytest -q tests

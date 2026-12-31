@@ -9,7 +9,8 @@ Centralized SOC platform for FortiAnalyzer 7.6.9 logs on AWS (ap-south-1): durab
 | 0 — Discovery and design | Documents done; AWS inventory and Direct Connect report **NOT PERFORMED** (no AWS access). See [docs/milestone-0](docs/milestone-0/) |
 | 1 — Foundation | Terraform modules and host/Docker baseline written and validated offline; **not planned against or applied to AWS**. See [report](docs/milestone-1/Milestone_1_Report.md) |
 | 2 — Collector | Receiver, durable spool, Kinesis publisher written; 78 tests pass with **synthetic** logs and a simulated Kinesis; **not built as an image, not deployed, not tested with a real FortiAnalyzer**. See [report](docs/milestone-2/Milestone_2_Report.md) |
-| 3–10 | NOT IMPLEMENTED |
+| 3 — Streaming and archive | Terraform for Kinesis, Firehose, S3 archive, Glue/Athena and optional VPC endpoints written and validated offline; archive verification tool tested against emulated services; **not planned against or applied to AWS**. OpenSearch not included. See [report](docs/milestone-3/Milestone_3_Report.md) |
+| 4–10 | NOT IMPLEMENTED |
 
 No AWS resources have been created. No FortiAnalyzer has been touched. Nothing here is deployed.
 
@@ -17,15 +18,16 @@ No AWS resources have been created. No FortiAnalyzer has been touched. Nothing h
 
 | Path | Content | Milestone |
 |---|---|---|
-| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr` | 1 |
+| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr`, `kinesis`, `firehose`, `s3`, `glue-athena`, `vpc-endpoints` | 1, 3 |
 | `infrastructure/terraform/environments/prod/` | Root module, example tfvars/backend, offline tests | 1 |
 | `infrastructure/terraform/bootstrap/` | Remote-state bucket | 1 |
 | `deployment/` | Host bootstrap, Docker daemon config, credential broker | 1–2 |
 | `docker-compose.yml` | Application stack (collector services so far) | 2 |
 | `collector/` | Log collector and its tests | 2 |
+| `pipeline/` | Archive reader, end-to-end verification, synthetic test sender | 3 |
 | `scripts/discovery/` | Read-only AWS discovery | 0 |
-| `docs/` | Milestone documents | 0–2 |
-| `backend/`, `frontend/`, `ai-agent/`, `workers/`, `database/`, `detection-rules/`, `monitoring/`, `tests/` | Not created yet | 3–9 |
+| `docs/` | Milestone documents | 0–3 |
+| `backend/`, `frontend/`, `ai-agent/`, `workers/`, `database/`, `detection-rules/`, `monitoring/`, `tests/` | Not created yet | 4–9 |
 
 ## Collector tests (offline, synthetic data)
 
@@ -35,6 +37,12 @@ make collector-test
 
 ```bash
 make collector-bench
+```
+
+## Pipeline tests (offline, emulated AWS services)
+
+```bash
+make pipeline-test
 ```
 
 ## Terraform checks (offline, no credentials)

@@ -42,3 +42,33 @@ output "function_role_arns" {
 output "data_volume_ids" {
   value = module.ebs.volume_ids
 }
+
+# --- Milestone 3 ---------------------------------------------------------------
+output "kinesis_stream_arn" {
+  value = module.kinesis.stream_arn
+}
+
+output "firehose_delivery_stream_name" {
+  value = module.firehose.delivery_stream_name
+}
+
+output "bucket_names" {
+  value = module.s3.bucket_names
+}
+
+output "raw_archive_prefix" {
+  value = module.firehose.prefix
+}
+
+output "athena_workgroup" {
+  value = module.glue_athena.workgroup_name
+}
+
+output "glue_database" {
+  value = module.glue_athena.database_name
+}
+
+output "interface_endpoint_dns" {
+  description = "Use as SOC_KINESIS_ENDPOINT_URL (https://<name>) for the publisher when private DNS is off."
+  value       = module.vpc_endpoints.interface_endpoint_dns
+}

@@ -154,6 +154,14 @@ run "protected_against_loss" {
     error_message = "Multi-AZ is the default."
   }
   assert {
+    condition     = var.db_restore_snapshot_identifier == null
+    error_message = "A normal deployment must not be created from a snapshot."
+  }
+  assert {
+    condition     = module.rds.instance.monitoring_interval == 60
+    error_message = "Enhanced Monitoring is on by default."
+  }
+  assert {
     condition     = module.rds.instance.allow_major_version_upgrade == false && module.rds.instance.apply_immediately == false
     error_message = "No unplanned major upgrades or immediate changes."
   }

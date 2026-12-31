@@ -124,10 +124,11 @@ data "aws_iam_policy_document" "collector_publisher" {
 # Database logins use short-lived IAM tokens, one PostgreSQL role per function:
 #   soc_api       run-time application role (data access only, see database/roles.sql)
 #   soc_migrator  schema owner, used only while running migrations
-#   soc_worker    stream workers: detections, incidents, checkpoints (no users, sessions or configuration)
+#   soc_worker    detection worker: detections, incidents, checkpoints (no users, sessions or configuration)
+#   soc_indexer   OpenSearch indexer: its checkpoints and dead letters only
 data "aws_iam_policy_document" "db_connect" {
   for_each = {
-    backend       = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker",
+    backend       = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker", indexer = "soc_indexer",
     ai-worker     = "soc_ai", ai-agent = "soc_ai_reader",
     report-worker = "soc_report", health-worker = "soc_health",
   }
@@ -210,7 +211,7 @@ data "aws_iam_policy_document" "detection_worker" {
 data "aws_iam_policy_document" "opensearch_indexer" {
   source_policy_documents = [
     data.aws_iam_policy_document.stream_reader.json,
-    data.aws_iam_policy_document.db_connect["worker"].json,
+    data.aws_iam_policy_document.db_connect["indexer"].json,
   ]
 
   statement {
@@ -500,7 +501,7 @@ module "iam" {
       policy_json = data.aws_iam_policy_document.detection_worker.json
     }
     opensearch-indexer = {
-      description = "Indexer: read the event stream, bulk-index into OpenSearch, PostgreSQL as soc_worker"
+      description = "Indexer: read the event stream, bulk-index into OpenSearch, PostgreSQL as soc_indexer"
       policy_json = data.aws_iam_policy_document.opensearch_indexer.json
     }
     opensearch-admin = {
@@ -692,6 +693,9 @@ module "rds" {
   allocated_storage_gb  = var.db_allocated_storage_gb
   multi_az              = var.db_multi_az
   backup_retention_days = var.db_backup_retention_days
+
+  restore_snapshot_identifier  = var.db_restore_snapshot_identifier
+  enhanced_monitoring_interval = var.db_enhanced_monitoring_interval
 }
 
 # --- Milestone 5: event search and alert topics ----------------------------------------------

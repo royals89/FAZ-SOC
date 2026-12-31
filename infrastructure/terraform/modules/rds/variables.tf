@@ -99,3 +99,20 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "enhanced_monitoring_interval" {
+  description = "Seconds between RDS Enhanced Monitoring samples (OS metrics to CloudWatch Logs). 0 disables it."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = contains([0, 1, 5, 10, 15, 30, 60], var.enhanced_monitoring_interval)
+    error_message = "Allowed values: 0, 1, 5, 10, 15, 30, 60."
+  }
+}
+
+variable "restore_snapshot_identifier" {
+  description = "Create the instance from this DB snapshot (identifier or ARN) instead of empty. null: new empty database."
+  type        = string
+  default     = null
+}

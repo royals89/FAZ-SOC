@@ -97,10 +97,12 @@ class RequestContextMiddleware:
         path = scope["path"]
         started = time.perf_counter()
         status = {"code": 500}
+        started_response = {"sent": False}
         is_docs = path in ("/api/docs", "/api/redoc")
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
+                started_response["sent"] = True
                 status["code"] = message["status"]
                 h = MutableHeaders(scope=message)
                 h["X-Request-ID"] = cid
@@ -119,6 +121,14 @@ class RequestContextMiddleware:
                 await limited(scope, receive, send_wrapper)
             else:
                 await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            # Handled here, not by the framework's outermost error handler, so that the 500 response
+            # still carries the request id and the security headers, and nothing about the failure.
+            log.error("unhandled error on %s %s", scope["method"], path, exc_info=exc)
+            if started_response["sent"]:
+                raise
+            await JSONResponse({"error": {"code": "internal_error", "message": "Internal server error",
+                                          "correlation_id": cid}}, status_code=500)(scope, receive, send_wrapper)
         finally:
             if path != "/api/v1/health":
                 log.info("request", extra={"fields": {

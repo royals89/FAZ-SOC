@@ -7,6 +7,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .logging_setup import correlation_id
@@ -19,8 +20,8 @@ class ApiError(Exception):
         self.status, self.code, self.message, self.headers = status, code, message, headers
 
 
-def body(code: str, message: str, details=None) -> dict:
-    err = {"code": code, "message": message, "correlation_id": correlation_id.get()}
+def body(code: str, message: str, details=None, cid: str | None = None) -> dict:
+    err = {"code": code, "message": message, "correlation_id": correlation_id.get() or cid}
     if details is not None:
         err["details"] = details
     return {"error": err}
@@ -46,7 +47,18 @@ def install(app: FastAPI) -> None:
         msg = {404: "resource not found", 405: "method not allowed"}.get(exc.status_code, "request failed")
         return JSONResponse(body(code, msg), status_code=exc.status_code)
 
+    @app.exception_handler(DataError)
+    async def _data(request: Request, exc: DataError):
+        # A value passed request validation but the database cannot store or compare it (a NUL byte in
+        # text, a number out of range). That is the caller's input, not a server fault. The driver's
+        # message can quote the value and the statement, so it is logged, never returned.
+        log.warning("rejected value on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__)
+        return JSONResponse(body("invalid_input", "A value in the request cannot be processed",
+                                 cid=getattr(request.state, "correlation_id", None)), status_code=400)
+
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):
         log.error("unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
-        return JSONResponse(body("internal_error", "Internal server error"), status_code=500)
+        # This handler runs outside the request's context, so the id is taken from the request itself.
+        return JSONResponse(body("internal_error", "Internal server error",
+                                 cid=getattr(request.state, "correlation_id", None)), status_code=500)

@@ -458,3 +458,15 @@ variable "budget_notification_emails" {
   type        = list(string)
   default     = []
 }
+
+variable "db_restore_snapshot_identifier" {
+  description = "Disaster recovery only: create the database from this snapshot. Leave null in normal operation. See docs/milestone-9/Backup_and_Restore.md."
+  type        = string
+  default     = null
+}
+
+variable "db_enhanced_monitoring_interval" {
+  description = "Seconds between RDS Enhanced Monitoring samples. 0 disables it."
+  type        = number
+  default     = 60
+}

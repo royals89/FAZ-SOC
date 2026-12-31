@@ -1,3 +1,5 @@
+data "aws_partition" "current" {}
+
 # RDS PostgreSQL for SOC application data (incidents, users, audit trail, configuration).
 # Raw FortiAnalyzer logs are never stored here.
 
@@ -63,11 +65,38 @@ resource "aws_db_parameter_group" "this" {
   }
 }
 
+data "aws_iam_policy_document" "monitoring_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["monitoring.rds.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "monitoring" {
+  count              = var.enhanced_monitoring_interval > 0 ? 1 : 0
+  name               = "${var.name_prefix}-rds-monitoring"
+  assume_role_policy = data.aws_iam_policy_document.monitoring_assume.json
+  tags               = var.tags
+}
+
+resource "aws_iam_role_policy_attachment" "monitoring" {
+  count      = var.enhanced_monitoring_interval > 0 ? 1 : 0
+  role       = aws_iam_role.monitoring[0].name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
+}
+
 resource "aws_db_instance" "this" {
-  identifier     = "${var.name_prefix}-db"
-  engine         = "postgres"
-  engine_version = var.engine_version
-  instance_class = var.instance_class
+  identifier = "${var.name_prefix}-db"
+
+  # Restore path (runbook 10): set to a snapshot identifier or ARN to CREATE the instance from that
+  # snapshot. Read only when the instance is created; later changes are ignored (see lifecycle).
+  snapshot_identifier = var.restore_snapshot_identifier
+  engine              = "postgres"
+  engine_version      = var.engine_version
+  instance_class      = var.instance_class
 
   allocated_storage     = var.allocated_storage_gb
   max_allocated_storage = var.max_allocated_storage_gb
@@ -103,9 +132,17 @@ resource "aws_db_instance" "this" {
   apply_immediately               = false
   enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
 
+  # OS-level metrics (memory, swap, per-process CPU) for runbook 10. 0 turns it off.
+  monitoring_interval = var.enhanced_monitoring_interval
+  monitoring_role_arn = var.enhanced_monitoring_interval > 0 ? aws_iam_role.monitoring[0].arn : null
+
   performance_insights_enabled          = true
   performance_insights_kms_key_id       = var.kms_key_arn
   performance_insights_retention_period = 7
 
   tags = var.tags
+
+  lifecycle {
+    ignore_changes = [snapshot_identifier]
+  }
 }

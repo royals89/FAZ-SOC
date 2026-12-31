@@ -152,8 +152,8 @@ run "roles_get_only_what_their_function_needs" {
     error_message = "The detection worker may publish to the two SOC topics only."
   }
   assert {
-    condition     = keys(data.aws_iam_policy_document.db_connect) == ["ai-agent", "ai-worker", "backend", "db-migrator", "health-worker", "report-worker", "worker"] && data.aws_iam_policy_document.db_connect["worker"].statement[0].actions == toset(["rds-db:connect"])
-    error_message = "Workers connect to PostgreSQL as soc_worker only."
+    condition     = keys(data.aws_iam_policy_document.db_connect) == ["ai-agent", "ai-worker", "backend", "db-migrator", "health-worker", "indexer", "report-worker", "worker"] && data.aws_iam_policy_document.db_connect["worker"].statement[0].actions == toset(["rds-db:connect"])
+    error_message = "One database user per function; the indexer connects as soc_indexer only."
   }
   assert {
     condition     = length([for s in data.aws_iam_policy_document.detection_worker.statement : s if length([for a in s.actions : a if startswith(a, "es:") || startswith(a, "s3:") || startswith(a, "bedrock:")]) > 0]) == 0

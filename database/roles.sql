@@ -2,7 +2,8 @@
 --
 --   soc_migrator  owns the schema objects and runs migrations (alembic). Not used by the running application.
 --   soc_api       used by the backend at run time: data access only, no schema changes.
---   soc_worker    used by the stream workers (indexer, detection): reads reference data, writes only
+--   soc_indexer   used by the OpenSearch indexer: its own stream checkpoints and dead letters, nothing else
+--   soc_worker    used by the detection worker: reads reference data, writes only
 --                 detections, incidents, notifications, checkpoints and audit entries.
 --   soc_ai        used by the AI queue worker: reads incidents, writes only AI investigation records
 --                 and audit entries.
@@ -22,7 +23,7 @@
 -- after every migration (applies grants to new tables):
 --     psql -v ON_ERROR_STOP=1 -v db=soc -f roles.sql
 -- No passwords are set here. On RDS with IAM database authentication also run:
---     GRANT rds_iam TO soc_api, soc_worker, soc_migrator, soc_ai, soc_ai_reader, soc_report, soc_health;
+--     GRANT rds_iam TO soc_api, soc_worker, soc_indexer, soc_migrator, soc_ai, soc_ai_reader, soc_report, soc_health;
 -- STATUS: tested on PostgreSQL 16 locally; NOT TESTED on Amazon RDS.
 
 DO $$
@@ -35,6 +36,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'soc_worker') THEN
         CREATE ROLE soc_worker LOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'soc_indexer') THEN
+        CREATE ROLE soc_indexer LOGIN;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'soc_ai') THEN
         CREATE ROLE soc_ai LOGIN;
@@ -50,8 +54,8 @@ BEGIN
     END IF;
 END $$;
 
-GRANT CONNECT ON DATABASE :"db" TO soc_api, soc_worker, soc_migrator, soc_ai, soc_ai_reader, soc_report, soc_health;
-GRANT USAGE ON SCHEMA public TO soc_api, soc_worker, soc_ai, soc_ai_reader, soc_report, soc_health;
+GRANT CONNECT ON DATABASE :"db" TO soc_api, soc_worker, soc_indexer, soc_migrator, soc_ai, soc_ai_reader, soc_report, soc_health;
+GRANT USAGE ON SCHEMA public TO soc_api, soc_worker, soc_indexer, soc_ai, soc_ai_reader, soc_report, soc_health;
 GRANT USAGE, CREATE ON SCHEMA public TO soc_migrator;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO soc_api;
@@ -80,6 +84,12 @@ BEGIN
         GRANT UPDATE (first_seen_at, last_seen_at) ON firewalls TO soc_worker;
         GRANT INSERT ON audit_events TO soc_worker;
         REVOKE ALL ON user_sessions, oidc_login_states FROM soc_worker;
+        -- The indexer copies events to OpenSearch. In PostgreSQL it only records how far it has read
+        -- and what it could not index. It reads no incident, user, audit or configuration data.
+        GRANT SELECT, INSERT, UPDATE ON stream_checkpoints TO soc_indexer;
+        GRANT INSERT ON pipeline_dead_letters TO soc_indexer;
+        -- INSERT ... RETURNING needs SELECT on the returned columns; the stored error text stays unreadable.
+        GRANT SELECT (id, created_at) ON pipeline_dead_letters TO soc_indexer;
     END IF;
 
     -- AI. Grants are listed table by table; neither role gets a blanket grant.

@@ -26,6 +26,7 @@ x-hardened: &hardened
   cap_drop: ["ALL"]
   security_opt:
     - no-new-privileges:true
+  pids_limit: 512 # a runaway or hostile process cannot exhaust the host's process table
   tmpfs:
     - /tmp:rw,noexec,nosuid,size=64m
   logging:
@@ -172,6 +173,8 @@ services:
   # One-shot schema migration:  docker compose --profile migrate run --rm db-migrate
   db-migrate:
     <<: *hardened
+    mem_limit: 512m
+    cpus: 1.0
     profiles: ["migrate"]
     restart: "no"
     image: ${SOC_IMAGE_REGISTRY}/backend:${SOC_IMAGE_TAG}
@@ -244,6 +247,7 @@ services:
     user: "2010:2010" # soc-indexer
     environment:
       <<: *worker-env
+      SOC_DB_USER: soc_indexer # checkpoints and dead letters only
       SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
       SOC_INDEX_STORE_RAW: ${SOC_INDEX_STORE_RAW:-true}
       SOC_HEALTH_PORT: "9104"
@@ -379,6 +383,8 @@ services:
   #   docker compose --profile setup run --rm opensearch-setup --security
   opensearch-setup:
     <<: *hardened
+    mem_limit: 512m
+    cpus: 1.0
     profiles: ["setup"]
     restart: "no"
     image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}

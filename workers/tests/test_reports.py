@@ -457,7 +457,7 @@ def test_report_and_health_workers_run_with_their_own_database_roles(tmp_path):
         r = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-v", f"db={name}", "-h", u.host, "-p", str(u.port),
                             "-U", u.username, "-d", name, "-f", str(root / "database" / "roles.sql")], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
-    engines = {r: create_engine(u.set(username=r, database=name)) for r in ("soc_migrator", "soc_report", "soc_health", "soc_api")}
+    engines = {r: create_engine(u.set(username=r, database=name)) for r in ("soc_migrator", "soc_report", "soc_health", "soc_api", "soc_indexer")}
     try:
         roles()
         cfg = Config(str(root / "database" / "alembic.ini"))
@@ -488,6 +488,26 @@ def test_report_and_health_workers_run_with_their_own_database_roles(tmp_path):
                           "SELECT summary FROM ai_investigations", "SELECT * FROM users", "UPDATE reports SET status = 'failed'"):
             with pytest.raises(DBAPIError, match="permission denied"):
                 with engines["soc_health"].begin() as c:
+                    c.execute(text(forbidden))
+
+        # The indexer's role: its own checkpoints and dead letters, and nothing else in the database.
+        from soc_workers import runtime
+        from soc_workers.stream import Checkpoints
+        ix = sessionmaker(bind=engines["soc_indexer"], expire_on_commit=False)
+        cp = Checkpoints(ix, "indexer", "s")
+        cp.save("shard-0", "100", NOW)
+        cp.save("shard-0", "200", NOW)
+        assert cp.load()["shard-0"].sequence_number == "200"
+        runtime.DeadLetters(ix, "indexer").write([{"shard_id": "shard-0", "sequence_number": "1", "reason": "index_rejected",
+                                                  "error": "synthetic"}])
+        with engines["soc_api"].connect() as c:
+            assert c.execute(text("SELECT count(*) FROM pipeline_dead_letters WHERE consumer = 'indexer'")).scalar() == 1
+        for forbidden in ("SELECT title FROM incidents", "SELECT * FROM users", "SELECT * FROM audit_events", "SELECT * FROM user_sessions",
+                          "SELECT * FROM system_configurations", "INSERT INTO incidents (title, severity) VALUES ('x', 'low')",
+                          "DELETE FROM stream_checkpoints", "DELETE FROM pipeline_dead_letters", "SELECT error FROM pipeline_dead_letters",
+                          "UPDATE detection_rules SET enabled = false"):
+            with pytest.raises(DBAPIError, match="permission denied"):
+                with engines["soc_indexer"].begin() as c:
                     c.execute(text(forbidden))
     finally:
         for e in engines.values():

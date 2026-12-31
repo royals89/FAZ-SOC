@@ -1,0 +1,278 @@
+{
+  "status": "ESTIMATE from code defaults and recorded list prices. Nothing is deployed. Not an approved budget.",
+  "inputs": {
+    "raw_gb_per_day": 60,
+    "mean_event_bytes": 700,
+    "envelope_bytes_per_raw_byte": 1.373,
+    "gzip_ratio": 6,
+    "interface_endpoints": 0,
+    "azs": 2,
+    "hours_per_month": 730
+  },
+  "lines": [
+    {
+      "component": "EC2",
+      "usd": 398.58,
+      "how": "1 x r7i.2xlarge, on-demand, 730 h",
+      "milestone_0_expected": 399,
+      "difference": -0.42
+    },
+    {
+      "component": "EBS",
+      "usd": 63.84,
+      "how": "100 + 500 + 100 GB gp3; no snapshot schedule is defined",
+      "milestone_0_expected": 69,
+      "difference": -5.16
+    },
+    {
+      "component": "Kinesis Data Streams",
+      "usd": 182.75,
+      "how": "6 shards provisioned, 168 h retention, 2,505 GB/month in aggregated records",
+      "milestone_0_expected": 182,
+      "difference": 0.75
+    },
+    {
+      "component": "Firehose",
+      "usd": 217.47,
+      "how": "2,505 GB/month at the higher of the two recorded rates (which one applies is UNVERIFIED; the lower gives $85)",
+      "milestone_0_expected": 182,
+      "difference": 35.47
+    },
+    {
+      "component": "S3",
+      "usd": 30.89,
+      "how": "raw archive only, 90 days, 1,236 GB at gzip 6:1 (assumption); no normalized copy is built",
+      "milestone_0_expected": 52,
+      "difference": -21.11
+    },
+    {
+      "component": "OpenSearch Service",
+      "usd": 924.66,
+      "how": "3 x r7g.xlarge.search, 3 x m7g.large.search masters, 3 x 400 GB gp3",
+      "milestone_0_expected": 925,
+      "difference": -0.34
+    },
+    {
+      "component": "RDS PostgreSQL",
+      "usd": 375.87,
+      "how": "db.m7g.large Multi-AZ, 100 GB gp3; backups within the free allocation assumed",
+      "milestone_0_expected": 376,
+      "difference": -0.13
+    },
+    {
+      "component": "VPC interface endpoints",
+      "usd": 0.0,
+      "how": "0 endpoints x 2 AZ (Terraform default list is empty: the list is an open decision)",
+      "milestone_0_expected": 287,
+      "difference": -287.0
+    },
+    {
+      "component": "ALB",
+      "usd": 0.0,
+      "how": "no load balancer is created; the reverse proxy runs on the host",
+      "milestone_0_expected": 23,
+      "difference": -23.0
+    },
+    {
+      "component": "CloudWatch",
+      "usd": 28.7,
+      "how": "30 alarms, 74 custom metrics {'SOC/Collector': 9, 'SOC/Detection': 22, 'SOC/Indexer': 10, 'SOC/Reports': 7, 'SOC/AI': 14, 'SOC/Platform': 12}, about 350,400 PutMetricData calls",
+      "milestone_0_expected": 55,
+      "difference": -26.3
+    },
+    {
+      "component": "KMS, Secrets Manager, ECR",
+      "usd": 6.4,
+      "how": "6 customer managed key(s), 1 RDS-managed secret",
+      "milestone_0_expected": 12,
+      "difference": -5.6
+    },
+    {
+      "component": "SQS + SNS + EventBridge",
+      "usd": 2,
+      "how": "carried from Milestone 0 (usage-driven, not re-derived)",
+      "milestone_0_expected": 2,
+      "difference": 0
+    },
+    {
+      "component": "Athena + Glue",
+      "usd": 1,
+      "how": "carried from Milestone 0 (usage-driven, not re-derived)",
+      "milestone_0_expected": 1,
+      "difference": 0
+    },
+    {
+      "component": "Bedrock + AgentCore",
+      "usd": 268,
+      "how": "carried from Milestone 0 assumptions A10-A13; the model is still an open decision",
+      "milestone_0_expected": 268,
+      "difference": 0
+    }
+  ],
+  "total_usd_per_month": 2500.16,
+  "milestone_0_expected_total": 2833,
+  "difference_usd": -332.84,
+  "difference_percent": -11.7,
+  "cost_per_raw_gb": 1.37,
+  "kinesis_headroom": {
+    "average_write_mib_s": 0.91,
+    "provisioned_write_limit_mib_s": 6,
+    "limit_over_average": 6.6
+  },
+  "not_priced": [
+    "CloudWatch Logs (Firehose errors, OpenSearch logs, RDS Enhanced Monitoring at 60 s): volume unknown before deployment; rate is $0.67 per GB ingested",
+    "CloudWatch dashboard (1): no ap-south-1 row in the price file; the non-regional row is $3.00 per dashboard-month with the first 3 free",
+    "ECR storage: image sizes are unknown until the images are built (Milestone 10); rate is $0.1 per GB-month",
+    "KMS requests, S3 requests, SQS/SNS/Scheduler requests, Athena scans: usage-driven and small in Milestone 0; not re-derived",
+    "CloudTrail, GuardDuty, Security Hub, AWS Config: account-level, not created by this Terraform"
+  ],
+  "prices_used": [
+    {
+      "service": "EC2",
+      "item": "r7i.2xlarge Linux shared on-demand",
+      "usd": 0.546,
+      "unit": "Hrs",
+      "sku": "U97CGPNAUSBZ4KXB"
+    },
+    {
+      "service": "EBS",
+      "item": "gp3 storage",
+      "usd": 0.0912,
+      "unit": "GB-Mo",
+      "sku": "D7RMW443YWTMZ4V5"
+    },
+    {
+      "service": "Kinesis Data Streams",
+      "item": "provisioned shard-hour",
+      "usd": 0.0175,
+      "unit": "ShardHour",
+      "sku": "4ZRP6XAJW75KY8RX"
+    },
+    {
+      "service": "Kinesis Data Streams",
+      "item": "extended retention (24h-7d) per shard-hour",
+      "usd": 0.0238,
+      "unit": "ShardHour",
+      "sku": "C8AFQZKSJ9PZNY4T"
+    },
+    {
+      "service": "Kinesis Data Streams",
+      "item": "PUT payload units (25KB)",
+      "usd": 1.85e-08,
+      "unit": "PutRequest",
+      "sku": "HUMJNN6E9PT6BGMH"
+    },
+    {
+      "service": "Firehose",
+      "item": "ingestion, Kinesis Data Streams source (no-rounding SKU)",
+      "usd": 0.0868,
+      "unit": "GB",
+      "sku": "3V7WHPXSB8F5JJPD"
+    },
+    {
+      "service": "Firehose",
+      "item": "ingestion, Kinesis Data Streams source, first 500 TB (5KB-rounded SKU)",
+      "usd": 0.034,
+      "unit": "GB",
+      "sku": "6XGRC4AG4T2TUVDR"
+    },
+    {
+      "service": "S3",
+      "item": "Standard storage, first 50 TB",
+      "usd": 0.025,
+      "unit": "GB-Mo",
+      "sku": "USGUTP2JY23N9GH2"
+    },
+    {
+      "service": "OpenSearch Service",
+      "item": "r7g.xlarge.search on-demand",
+      "usd": 0.249,
+      "unit": "Hrs",
+      "sku": "EDDA39VBDJN5TB96"
+    },
+    {
+      "service": "OpenSearch Service",
+      "item": "m7g.large.search on-demand",
+      "usd": 0.097,
+      "unit": "Hrs",
+      "sku": "BYP42D4NAD9EA9HY"
+    },
+    {
+      "service": "OpenSearch Service",
+      "item": "gp3 storage",
+      "usd": 0.1391,
+      "unit": "GB-Mo",
+      "sku": "R5U7WPP5UBADVB4Y"
+    },
+    {
+      "service": "RDS PostgreSQL",
+      "item": "db.m7g.large Multi-AZ",
+      "usd": 0.479,
+      "unit": "Hrs",
+      "sku": "HFNZW7VBD7GQ6C96"
+    },
+    {
+      "service": "RDS PostgreSQL",
+      "item": "gp3 storage Multi-AZ",
+      "usd": 0.262,
+      "unit": "GB-Mo",
+      "sku": "XM7MWF7WAQDJ997K"
+    },
+    {
+      "service": "VPC",
+      "item": "interface endpoint per hour (per ENI/AZ)",
+      "usd": 0.013,
+      "unit": "Hrs",
+      "sku": "RZP4UFE8YBANMG22"
+    },
+    {
+      "service": "CloudWatch",
+      "item": "alarm, standard resolution",
+      "usd": 0.1,
+      "unit": "Alarms",
+      "sku": "MBFPHE42AKJWSCZH"
+    },
+    {
+      "service": "CloudWatch",
+      "item": "custom metric, first 10,000",
+      "usd": 0.3,
+      "unit": "Metrics",
+      "sku": "WJAN9NR7AQ8KWB2U"
+    },
+    {
+      "service": "CloudWatch",
+      "item": "API requests (PutMetricData etc.)",
+      "usd": 1e-05,
+      "unit": "Requests",
+      "sku": "6YXWM6VW5RNR9ZA7"
+    },
+    {
+      "service": "CloudWatch",
+      "item": "Logs ingestion (Standard class, custom logs)",
+      "usd": 0.67,
+      "unit": "GB",
+      "sku": "JBQP6QEETS2BK5DQ"
+    },
+    {
+      "service": "ECR",
+      "item": "storage",
+      "usd": 0.1,
+      "unit": "GB-Mo",
+      "sku": "WRGBK4S2T45GRPMB"
+    },
+    {
+      "service": "KMS",
+      "item": "customer managed key per month",
+      "usd": 1.0,
+      "unit": "Keys",
+      "sku": "C7JZRTSGCPF9VEGG"
+    },
+    {
+      "service": "Secrets Manager",
+      "item": "per secret per month",
+      "usd": 0.4,
+      "unit": "Secrets",
+      "sku": "AET58EC77HZBS8AB"
+    }
+  ]
+}

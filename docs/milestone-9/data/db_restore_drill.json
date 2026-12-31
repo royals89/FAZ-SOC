@@ -1,0 +1,82 @@
+{
+  "data": "DEMO DATA",
+  "scope": "local PostgreSQL, logical backup (pg_dump custom format)",
+  "source": {
+    "tables": 33,
+    "rows": 187,
+    "schema_revision": "0005"
+  },
+  "backup": {
+    "seconds": 0.13,
+    "bytes": 123507
+  },
+  "restore": {
+    "seconds": 0.17
+  },
+  "comparison": {
+    "identical": true,
+    "sections_checked": [
+      "column_grants",
+      "constraints",
+      "grants",
+      "indexes",
+      "revision",
+      "sequences",
+      "tables",
+      "triggers"
+    ],
+    "differences": {},
+    "tables_different": [],
+    "grants_compared": 3334,
+    "triggers_compared": 15,
+    "constraints_compared": 106,
+    "indexes_compared": 101
+  },
+  "probe_sqlstates": {
+    "audit_trail_update_refused_by_trigger": {
+      "source": "42501",
+      "restored": "42501"
+    },
+    "audit_trail_delete_refused_by_trigger": {
+      "source": "42501",
+      "restored": "42501"
+    },
+    "check_constraint_refuses_invalid_severity": {
+      "source": "23514",
+      "restored": "23514"
+    },
+    "unique_constraint_refuses_duplicate_site": {
+      "source": "23505",
+      "restored": "23505"
+    },
+    "foreign_key_refuses_note_without_incident": {
+      "source": "23503",
+      "restored": "23503"
+    },
+    "indexer_role_cannot_read_users": {
+      "source": "42501",
+      "restored": "42501"
+    },
+    "report_role_cannot_write_incidents": {
+      "source": "42501",
+      "restored": "42501"
+    },
+    "api_role_can_write_incident": {
+      "source": null,
+      "restored": null
+    }
+  },
+  "restored_copy_checks": {
+    "schema_matches_models (alembic check)": true,
+    "audit_trail_update_refused_by_trigger": true,
+    "audit_trail_delete_refused_by_trigger": true,
+    "check_constraint_refuses_invalid_severity": true,
+    "unique_constraint_refuses_duplicate_site": true,
+    "foreign_key_refuses_note_without_incident": true,
+    "indexer_role_cannot_read_users": true,
+    "report_role_cannot_write_incidents": true,
+    "api_role_can_write_incident": true,
+    "new_incident_reference_is_unique_after_restore": true
+  },
+  "passed": true
+}

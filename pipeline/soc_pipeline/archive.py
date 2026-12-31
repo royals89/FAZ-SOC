@@ -54,6 +54,7 @@ class Line:
     number: int
     event: dict | None = None
     error: str | None = None
+    raw: bytes | None = None       # the line exactly as stored, without its terminator
 
 
 def read_object(s3, bucket: str, key: str) -> Iterator[Line]:
@@ -70,7 +71,7 @@ def read_object(s3, bucket: str, key: str) -> Iterator[Line]:
                     ev = json.loads(raw_line)
                     if not isinstance(ev, dict):
                         raise ValueError("line is not a JSON object")
-                    yield Line(key, n, event=ev)
+                    yield Line(key, n, event=ev, raw=raw_line.rstrip(b"\r\n"))
                 except ValueError as e:
                     yield Line(key, n, error=f"malformed line: {e}")
     except (OSError, EOFError) as e:

@@ -11,7 +11,7 @@ Centralized SOC platform for FortiAnalyzer 7.6.9 logs on AWS (ap-south-1): durab
 | 2 — Collector | Receiver, durable spool, Kinesis publisher written; 78 tests pass with **synthetic** logs and a simulated Kinesis; **not built as an image, not deployed, not tested with a real FortiAnalyzer**. See [report](docs/milestone-2/Milestone_2_Report.md) |
 | 3 — Streaming and archive | Terraform for Kinesis, Firehose, S3 archive, Glue/Athena and optional VPC endpoints written and validated offline; archive verification tool tested against emulated services; **not planned against or applied to AWS**. OpenSearch not included. See [report](docs/milestone-3/Milestone_3_Report.md) |
 | 4 — Backend and database | API, PostgreSQL schema and migrations, single sign-on (OIDC), role-based access, audit trail written; 121 tests pass against a local PostgreSQL and a **fake** identity provider; RDS Terraform validated offline; **not deployed, no real identity provider tested**. Event search, AI and report generation answer "not available". See [report](docs/milestone-4/Milestone_4_Report.md) |
-| 5 — Detection and OpenSearch | Deterministic rule engine (16 rules, all **unverified hypotheses**), incident creation, SNS alerting, OpenSearch indexer and event search, Terraform for the search domain and alert topics written; 126 worker tests pass on **synthetic** events with a local PostgreSQL and emulated Kinesis/SNS; OpenSearch code tested against a **stub only**; **not deployed, no real logs, no real OpenSearch**. See [report](docs/milestone-5/Milestone_5_Report.md) |
+| 5 — Detection and OpenSearch | Deterministic rule engine (16 rules, all **unverified hypotheses**), incident creation, SNS alerting, OpenSearch indexer and event search, Terraform for the search domain and alert topics written; 126 worker tests pass on **synthetic** events with a local PostgreSQL and emulated Kinesis/SNS; OpenSearch code also passes against a real local OpenSearch 3.9.0 node; **not deployed, no real logs, not tested on the AWS OpenSearch service**. See [report](docs/milestone-5/Milestone_5_Report.md) |
 | 6–10 | NOT IMPLEMENTED |
 
 No AWS resources have been created. No FortiAnalyzer has been touched. Nothing here is deployed.
@@ -71,6 +71,20 @@ make rules-test
 
 ```bash
 make workers-test
+```
+
+Optional: the same OpenSearch code against a real throwaway local node (downloads about 1 GB once).
+
+```bash
+eval "$(scripts/dev/start-test-opensearch.sh plain)"
+```
+
+```bash
+make workers-test
+```
+
+```bash
+scripts/dev/start-test-opensearch.sh stop
 ```
 
 ## Terraform checks (offline, no credentials)

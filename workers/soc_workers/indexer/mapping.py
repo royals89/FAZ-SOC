@@ -70,8 +70,8 @@ def retention_policy(days: int = 7) -> dict:
     }}
 
 
-# Fine-grained access control. UNVERIFIED on Amazon OpenSearch Service: action-group names follow the
-# OpenSearch security plugin defaults and must be confirmed on the deployed version.
+# Fine-grained access control. Checked on a local OpenSearch 3.9.0 node with the security plugin
+# (workers/tests/test_opensearch_real.py); UNVERIFIED on Amazon OpenSearch Service.
 SECURITY_ROLES = {
     "soc_indexer": {"cluster_permissions": ["cluster_composite_ops", "indices:admin/index_template/get"],
                     "index_permissions": [{"index_patterns": [INDEX_PATTERN], "allowed_actions": ["create_index", "index"]}]},

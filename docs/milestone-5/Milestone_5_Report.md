@@ -1,7 +1,7 @@
 # Milestone 5 — Detection engine and OpenSearch
 
 **Status: code written and tested offline. Nothing deployed. No AWS resource created or changed. No FortiAnalyzer touched.**
-Every rule is an UNVERIFIED hypothesis until run against real FortiAnalyzer 7.6.9 logs. OpenSearch code was tested against a hand-written stub only, **NOT against a real OpenSearch** (the download was blocked in the authoring session).
+Every rule is an UNVERIFIED hypothesis until run against real FortiAnalyzer 7.6.9 logs. OpenSearch code was tested against a stub and against a **real local OpenSearch 3.9.0 node** (official bundle, checksum verified); it was **not** tested against Amazon OpenSearch Service.
 
 ## 1. What was built
 
@@ -13,9 +13,9 @@ Every rule is an UNVERIFIED hypothesis until run against real FortiAnalyzer 7.6.
 | Incident creation | Detection result, incident, event references, audit rows in one transaction; `observe` mode (default) records detections only | Tested on PostgreSQL 16 |
 | Real-time alerting | Alert queue in PostgreSQL, SNS delivery with retry and back-off, per-incident de-duplication, storm cap with one summary notice, escalation of unowned high/critical incidents | Tested on emulated SNS |
 | Stream consumer | Per-shard positions in PostgreSQL, at-least-once, single instance per consumer, restart replay to rebuild counters without re-reporting | Tested on emulated Kinesis |
-| OpenSearch indexer | Daily indices, event ID as document ID, bounded bulk requests, overload retry, rejected documents to a dead-letter table | Tested on stub only |
-| OpenSearch set-up | Index template (selected fields only, unknown fields never mapped), 7-day delete policy, two access roles | Tested on stub only |
-| Event search API | `/api/v1/events/search` and `/events/{id}` backed by OpenSearch: mandatory time range, filters, cursor pagination; dashboard event counts | Tested on stub only |
+| OpenSearch indexer | Daily indices, event ID as document ID, bounded bulk requests, overload retry, rejected documents to a dead-letter table | Tested on stub and real local node |
+| OpenSearch set-up | Index template (selected fields only, unknown fields never mapped), 7-day delete policy, two access roles | Tested on stub and real local node |
+| Event search API | `/api/v1/events/search` and `/events/{id}` backed by OpenSearch: mandatory time range, filters, cursor pagination; dashboard event counts | API tested on stub; the store behind it on the real local node |
 | Terraform | `opensearch` module (VPC-only, KMS, node-to-node, TLS 1.2, fine-grained access control with IAM master, audit logs), `sns` module, three new IAM roles, backend role extended | fmt, validate, 34 plan tests (mocked provider) |
 | Packaging | Workers image definition, three compose services, Makefile targets | **NOT BUILT** (no Docker daemon) |
 
@@ -33,7 +33,8 @@ Design choices worth knowing:
 | `workers/soc_workers/normalize.py`, `stream.py`, `runtime.py`, `alerts.py` | Event normalization, Kinesis consumer, health/metrics, alert delivery and escalation |
 | `workers/soc_workers/detection/` | `conditions`, `rules`, `engine`, `selftest`, `sink` (results/incidents/alert queue), `worker` |
 | `workers/soc_workers/indexer/` | `mapping` (template, retention policy, roles), `worker`, `setup` |
-| `workers/tests/` | 126 tests, plus `perf_engine.py` |
+| `workers/tests/` | 126 tests, 5 optional real-OpenSearch tests (`test_opensearch_real.py`), `perf_engine.py` |
+| `scripts/dev/start-test-opensearch.sh` | Starts a throwaway local OpenSearch node for those 5 tests |
 | `workers/pyproject.toml`, `Dockerfile`, `Dockerfile.dockerignore` | Packaging |
 | `detection-rules/*.yaml`, `detection-rules/lists/*.txt` | 16 rules, 2 indicator lists (test entry only) |
 | `backend/soc_backend/opensearch.py`, `eventstore.py` | SigV4 HTTP client, OpenSearch event store |
@@ -48,11 +49,13 @@ Design choices worth knowing:
 
 ## 3. Tests performed and results
 
-All data is synthetic. Environment: one container, Python 3.13, PostgreSQL 16.16 (real, local), Kinesis/SNS emulated by moto, OpenSearch replaced by a stub, Terraform 1.17.3 with a mocked AWS provider.
+All data is synthetic. Environment: one container, Python 3.13, PostgreSQL 16.16 (real, local), Kinesis/SNS emulated by moto, OpenSearch as a stub and as a real local 3.9.0 single node, Terraform 1.17.3 with a mocked AWS provider.
 
 | Suite | Result |
 |---|---|
-| Workers (`make workers-test`) | **126 passed, 0 failed** |
+| Workers (`make workers-test`) | **126 passed, 0 failed** (the 5 real-OpenSearch tests are skipped unless a local node is configured) |
+| Real OpenSearch 3.9.0, security plugin off (`SOC_TEST_OPENSEARCH_URL`) | **4 passed** |
+| Real OpenSearch 3.9.0, security plugin on (`SOC_TEST_OPENSEARCH_SECURE_URL`) | **1 passed** |
 | Rule self-tests (`make rules-test`) | **16 rules, 40 cases, 0 failures** |
 | Backend (`make backend-test`) | **129 passed, 0 failed** (121 before + 8) |
 | Collector | 78 passed (unchanged) |
@@ -74,6 +77,16 @@ What the worker tests cover:
 | Process level | both worker `main()` entry points started for real: stream → incident → SNS, default observe mode, broken rule stops start-up, missing setting named, indexer refuses to run without its template |
 | Database role | `soc_worker` can do its job; 10 statements outside it are denied |
 
+What the real-node tests showed (no product code change was needed):
+
+- The index template and the 7-day ISM policy are accepted; applying them twice works; a new daily index is picked up by the policy automatically.
+- Bulk indexing by event ID: a replayed batch leaves 51 documents, not 102. Malformed addresses and oversized numbers do not reject the document.
+- Unknown keys never create mappings; the raw message and unmapped keys are stored but cannot be searched.
+- Search: time range, filters, text match, cursor pagination across 5 pages without gap or duplicate; query syntax typed into the text box is treated as plain text.
+- Access roles (security plugin on, two local test users carrying the role ARNs as backend roles): the indexer role can check its template and index into `soc-events-*` but cannot search, delete, write elsewhere or change policies; the reader role can search and read but cannot index, delete, change templates or policies, or read the security index.
+
+Synthetic index size, for orientation only: 200,000 identical-shaped traffic events took about 125 bytes per document on disk with the raw message stored and 98 without (one shard, no replica, after merge), indexed at roughly 8,000–9,000 documents/s from one process to one local node. **Synthetic events compress far better than real logs; this is not a sizing input.**
+
 **Defects found by these tests and fixed before commit**
 
 1. A detection could be lost if the database failed while storing it (the engine had already marked the key as fired, so the retry found nothing). Detections are now held until stored and re-delivered lines are not counted twice.
@@ -87,7 +100,9 @@ What the worker tests cover:
 | Item | Status |
 |---|---|
 | Real FortiAnalyzer logs: fields, message IDs, thresholds, false-positive rate | **NOT TESTED** |
-| Real OpenSearch: mapping accepted, ISM policy, security roles, query behaviour, index size per event | **NOT TESTED** (stub only) |
+| Amazon OpenSearch Service specifically: SigV4 requests, IAM role mapping, service-specific limits, engine version offered in ap-south-1 | **NOT TESTED** (a self-managed 3.9.0 node was used; the Terraform default engine version is 2.19 and was not run) |
+| ISM policy actually deleting an index after 7 days | **NOT TESTED** (policy accepted and attached; deletion not waited for) |
+| Index size per real event, shard count, cluster size | **NOT TESTED** (needs representative logs) |
 | Real Kinesis, SNS, RDS, IAM policies, SigV4 against the service | **NOT TESTED** |
 | Real shard split/merge | **NOT TESTED** (stub models the documented behaviour) |
 | `terraform plan` / `apply` | **NOT PERFORMED** |
@@ -107,8 +122,8 @@ What the worker tests cover:
 | Alert de-duplication, suppression windows, escalation | Implemented, tested on emulated SNS |
 | Email / SMS / webhook delivery | SNS topic only; subscriptions are yours to supply. Direct webhook sender **NOT IMPLEMENTED** |
 | OpenSearch VPC-only, KMS, node-to-node, fine-grained access, restricted IAM | Terraform written, plan-tested with mocks — **UNVERIFIED** in AWS |
-| 7-day search, index templates, lifecycle policy, shards/replicas | Written — **NOT TESTED** on real OpenSearch |
-| Search pagination and time-range filtering | Implemented, tested on stub |
+| 7-day search, index templates, lifecycle policy, shards/replicas | Implemented; accepted by a real local OpenSearch 3.9.0 — **UNVERIFIED** on the AWS service |
+| Search pagination and time-range filtering | Implemented, tested on stub and real local node |
 | "Calculate the actual cluster size after representative testing" | **NOT PERFORMED** — defaults are the Milestone 0 hypothesis |
 | SQS AI queue, dead-letter queues, EventBridge | Not in this milestone (6 and 8) |
 | Normalized events to S3 | **NOT IMPLEMENTED** (raw archive only) |
@@ -124,7 +139,7 @@ What the worker tests cover:
 - Incident severity is the rule's severity; it does not rise when more detections join.
 - `text` search covers the `message` field only. The raw message is stored but not searchable.
 - IAM resource-level paths for OpenSearch HTTP requests (`.../_bulk`, `.../soc-events-*/_search`) are **UNVERIFIED**; if AWS does not match them as written, requests fail closed with 403 and the policy needs adjusting.
-- OpenSearch engine version default (`OpenSearch_2.19`), TLS policy name, action-group names in the access roles, and the service-linked-role prerequisite are **UNVERIFIED**.
+- OpenSearch engine version default (`OpenSearch_2.19`), TLS policy name and the service-linked-role prerequisite are **UNVERIFIED**. The access roles were checked on OpenSearch 3.9.0 only; if the domain runs 2.19, re-run the real-node tests against a 2.19 node (`SOC_TEST_OPENSEARCH_VERSION`).
 
 ## 6. Security findings
 
@@ -164,7 +179,6 @@ OpenSearch remains the largest single line and its size is a hypothesis. A small
 | OpenSearch size for the proof of concept | Default follows the Milestone 0 hypothesis (≈ USD 925/month) |
 | Output of `aws opensearch list-versions --region ap-south-1` and whether the OpenSearch service-linked role exists | Sets `opensearch_engine_version` and `opensearch_create_service_linked_role` |
 | Indicator source for the two disabled rules, if wanted | They stay disabled otherwise |
-| Allow `artifacts.opensearch.org` for this workspace, if you want the OpenSearch code tested against a real node here | Removes the largest NOT TESTED item without touching AWS |
 | Earlier open items (discovery output, FAZ addresses, identity provider, subnets in two zones) | Unchanged |
 
 ## 9. Next milestone

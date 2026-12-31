@@ -7,7 +7,7 @@ Environment: SOC_OPENSEARCH_ENDPOINT, AWS_REGION, SOC_OPENSEARCH_AUTH (sigv4|non
 SOC_INDEX_SHARDS (3), SOC_INDEX_REPLICAS (1), SOC_EVENT_RETENTION_DAYS (7),
 with --security: SOC_INDEXER_ROLE_ARN, SOC_READER_ROLE_ARN.
 
-STATUS: NOT TESTED against Amazon OpenSearch Service.
+STATUS: tested against a local OpenSearch 3.9.0 node; NOT TESTED against Amazon OpenSearch Service.
 """
 
 from __future__ import annotations

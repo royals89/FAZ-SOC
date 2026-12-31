@@ -1,0 +1,30 @@
+# FAZ-SOC developer entry points.
+# CHANGE CONTROL: there is deliberately NO `apply` target. Applying Terraform
+# requires explicit approval and is done by hand from a reviewed plan file.
+
+TF_ENV ?= infrastructure/terraform/environments/prod
+TF_ROOT := infrastructure/terraform
+
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery
+
+help:
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+
+tf-fmt: ## Format all Terraform
+	terraform fmt -recursive $(TF_ROOT)
+
+tf-fmt-check: ## Fail if Terraform is not formatted
+	terraform fmt -recursive -check -diff $(TF_ROOT)
+
+tf-validate: ## Validate prod environment and bootstrap (no backend, no AWS calls)
+	cd $(TF_ENV) && terraform init -backend=false -input=false && terraform validate
+	cd $(TF_ROOT)/bootstrap && terraform init -backend=false -input=false && terraform validate
+
+tf-test: ## Offline policy tests with a mocked AWS provider (no credentials used)
+	cd $(TF_ENV) && terraform init -backend=false -input=false && terraform test
+
+tf-plan: ## Generate a plan file for review (read-only against AWS; needs backend.hcl + terraform.tfvars)
+	cd $(TF_ENV) && terraform init -input=false -backend-config=backend.hcl && terraform plan -input=false -out=foundation.tfplan
+
+discovery: ## Read-only AWS discovery (describe/list/get only)
+	AWS_REGION=ap-south-1 ./scripts/discovery/aws_readonly_discovery.sh

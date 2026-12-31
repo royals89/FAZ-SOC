@@ -1,0 +1,143 @@
+variable "aws_region" {
+  description = "Deployment region. Fixed by the project brief."
+  type        = string
+  default     = "ap-south-1"
+  validation {
+    condition     = var.aws_region == "ap-south-1"
+    error_message = "This project is approved for ap-south-1 (Mumbai) only."
+  }
+}
+
+variable "expected_account_id" {
+  description = "AWS account ID this configuration may be planned/applied against. Guards against running in the wrong account."
+  type        = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.expected_account_id))
+    error_message = "expected_account_id must be a 12-digit AWS account ID."
+  }
+}
+
+variable "environment" {
+  type    = string
+  default = "prod"
+  validation {
+    condition     = contains(["prod", "nonprod"], var.environment)
+    error_message = "environment must be prod or nonprod."
+  }
+}
+
+variable "owner" {
+  description = "Owning team, used in the Owner tag."
+  type        = string
+}
+
+variable "cost_center" {
+  description = "Cost-allocation tag value."
+  type        = string
+}
+
+variable "data_classification" {
+  type    = string
+  default = "confidential"
+}
+
+# --- Network integration (values come from the read-only discovery output) ----
+variable "vpc_id" {
+  description = "Existing VPC routable from the FortiAnalyzer networks over the existing Direct Connect."
+  type        = string
+}
+
+variable "existing_private_subnet_ids" {
+  type    = list(string)
+  default = []
+}
+
+variable "new_private_subnets" {
+  type = map(object({
+    cidr_block        = string
+    availability_zone = string
+    route_table_id    = string
+  }))
+  default = {}
+}
+
+variable "host_subnet_index" {
+  description = "Index into the private subnet list (existing first, then new sorted by key) for the shared host."
+  type        = number
+  default     = 0
+}
+
+variable "faz_source_cidrs" {
+  description = "FortiAnalyzer forwarding source addresses keyed by FAZ identifier, e.g. { faz-dc1 = \"10.x.x.x/32\" }."
+  type        = map(string)
+  validation {
+    condition     = length(var.faz_source_cidrs) > 0
+    error_message = "At least one FortiAnalyzer source is required."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.faz_source_cidrs) : can(cidrhost(c, 0)) && tonumber(split("/", c)[1]) >= 24])
+    error_message = "Each FAZ source must be a valid CIDR no wider than /24. 0.0.0.0/0 is never allowed on the collector listener."
+  }
+}
+
+variable "collector_port" {
+  description = "Collector TCP listener port agreed with the FAZ owner."
+  type        = number
+  validation {
+    condition     = var.collector_port >= 1024 && var.collector_port <= 65535
+    error_message = "collector_port must be an unprivileged port (1024-65535) because the collector container runs as non-root."
+  }
+}
+
+variable "ui_client_cidrs" {
+  type    = list(string)
+  default = []
+  validation {
+    condition     = !contains(var.ui_client_cidrs, "0.0.0.0/0")
+    error_message = "The SOC UI must not be reachable from 0.0.0.0/0."
+  }
+}
+
+# --- Compute -----------------------------------------------------------------
+variable "instance_type" {
+  description = "Shared host instance type. r7i.2xlarge is the starting candidate; per-AZ availability must be confirmed from discovery."
+  type        = string
+  default     = "r7i.2xlarge"
+}
+
+variable "ami_id" {
+  description = "Pin a specific Ubuntu 24.04 AMI. Null resolves the current Canonical AMI at first apply."
+  type        = string
+  default     = null
+}
+
+variable "root_volume_gb" {
+  type    = number
+  default = 100
+}
+
+variable "spool_volume_gb" {
+  description = "Collector spool. 500 GB covers ~5 days at 60 GB/day with ~70% utilisation (sizing hypothesis)."
+  type        = number
+  default     = 500
+  validation {
+    condition     = var.spool_volume_gb >= 100
+    error_message = "spool_volume_gb below 100 GB cannot hold even one day of logs with headroom."
+  }
+}
+
+variable "appdata_volume_gb" {
+  type    = number
+  default = 100
+}
+
+# --- Naming of later-milestone resources referenced by IAM --------------------
+variable "kinesis_stream_name" {
+  type    = string
+  default = "soc-fortigate-events-prod"
+}
+
+variable "ecr_repositories" {
+  type    = set(string)
+  default = ["frontend", "backend", "collector", "worker", "reverse-proxy", "ai-agent"]
+}

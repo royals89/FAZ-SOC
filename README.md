@@ -2,9 +2,45 @@
 
 Centralized SOC platform for FortiAnalyzer 7.6.9 logs on AWS (ap-south-1): durable log collection, raw archive, detection, AI-assisted investigation (Amazon Bedrock AgentCore) and a SOC dashboard.
 
-## Current status: Milestone 0 (discovery and design) — awaiting approval
+## Current status
+
+| Milestone | Status |
+|---|---|
+| 0 — Discovery and design | Documents done; AWS inventory and Direct Connect report **NOT PERFORMED** (no AWS access). See [docs/milestone-0](docs/milestone-0/) |
+| 1 — Foundation | Terraform modules and host/Docker baseline written and validated offline; **not planned against or applied to AWS**. See [report](docs/milestone-1/Milestone_1_Report.md) |
+| 2–10 | NOT IMPLEMENTED |
 
 No AWS resources have been created. No FortiAnalyzer has been touched. Nothing here is deployed.
+
+## Repository layout
+
+| Path | Content | Milestone |
+|---|---|---|
+| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr` | 1 |
+| `infrastructure/terraform/environments/prod/` | Root module, example tfvars/backend, offline tests | 1 |
+| `infrastructure/terraform/bootstrap/` | Remote-state bucket | 1 |
+| `deployment/` | Host bootstrap, Docker daemon config, Compose baseline | 1 |
+| `scripts/discovery/` | Read-only AWS discovery | 0 |
+| `docs/` | Milestone documents | 0–1 |
+| `collector/`, `backend/`, `frontend/`, `ai-agent/`, `workers/`, `database/`, `detection-rules/`, `monitoring/`, `tests/` | Not created yet | 2–9 |
+
+## Terraform checks (offline, no credentials)
+
+```bash
+make tf-fmt-check
+```
+
+```bash
+make tf-validate
+```
+
+```bash
+make tf-test
+```
+
+There is no `apply` target by design.
+
+## Milestone 0 deliverables
 
 | # | Deliverable | Status |
 |---|---|---|

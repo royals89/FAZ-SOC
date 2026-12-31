@@ -78,6 +78,11 @@ def test_setup_applies_template_policy_and_roles_and_is_repeatable(os_):
     assert os_.roles["soc_reader"]["index_permissions"] == [{"index_patterns": ["soc-events-*"], "allowed_actions": ["read"]}]
     assert "read" not in os_.roles["soc_indexer"]["index_permissions"][0]["allowed_actions"]
     assert os_.mappings["soc_reader"] == {"backend_roles": ["arn:aws:iam::111122223333:role/soc-prod-backend"]}
+    setup.apply_security(c, "arn:aws:iam::111122223333:role/soc-prod-opensearch-indexer",
+                         "arn:aws:iam::111122223333:role/soc-prod-backend, arn:aws:iam::111122223333:role/soc-prod-ai-agent")
+    assert os_.mappings["soc_reader"] == {"backend_roles": ["arn:aws:iam::111122223333:role/soc-prod-backend",
+                                                            "arn:aws:iam::111122223333:role/soc-prod-ai-agent"]}
+    assert os_.mappings["soc_indexer"] == {"backend_roles": ["arn:aws:iam::111122223333:role/soc-prod-opensearch-indexer"]}
 
 
 def test_indexer_refuses_to_start_without_the_template(os_, factory):

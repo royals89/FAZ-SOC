@@ -1,4 +1,4 @@
-# Stream workers image (detection engine, OpenSearch indexer). Build from the REPOSITORY ROOT:
+# Workers image (detection engine, OpenSearch indexer, AI queue worker). Build from the REPOSITORY ROOT:
 #   docker build -f workers/Dockerfile -t <registry>/workers:<tag> .
 # STATUS: NOT BUILT in the authoring session (no Docker daemon there).
 # Before production: pin the base image by digest (FROM python:3.13-slim@sha256:...) and scan in ECR.
@@ -12,7 +12,11 @@ COPY backend/pyproject.toml backend/
 COPY backend/soc_backend backend/soc_backend
 COPY workers/pyproject.toml workers/
 COPY workers/soc_workers workers/soc_workers
-RUN pip install ./collector ./backend ./workers && rm -rf /build /root/.cache
+# soc_ai is installed WITHOUT its "runtime" extra: the queue worker only passes requests to the agent
+# runtime and stores results. The agent framework is not in this image.
+COPY ai/pyproject.toml ai/
+COPY ai/soc_ai ai/soc_ai
+RUN pip install ./collector ./backend ./workers ./ai && rm -rf /build /root/.cache
 
 WORKDIR /app
 # Rules ship inside the image: a rule change is a reviewed commit and a new image, never an edit on the host.

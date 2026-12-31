@@ -399,7 +399,7 @@ def test_health_detects_a_schema_that_does_not_match_the_code(env, users, monkey
     monkeypatch.setattr(system, "EXPECTED_SCHEMA_REVISION", "9999")
     assert env.client().get("/api/v1/health").status_code == 503
     d = users.analyst.get("/health/details").json()["database"]
-    assert d["ok"] is False and d["schema_revision"] == "0002" and d["expected_schema_revision"] == "9999"
+    assert d["ok"] is False and d["schema_revision"] == "0003" and d["expected_schema_revision"] == "9999"
 
 
 def test_openapi_document_describes_every_endpoint_family(env):

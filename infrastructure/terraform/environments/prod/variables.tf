@@ -324,3 +324,79 @@ variable "escalation_subscriptions" {
   }))
   default = []
 }
+
+# --- Milestone 6: AI investigation ---------------------------------------------
+# No model is chosen here. Discover what is available in the Region first:
+#   aws bedrock list-inference-profiles --region ap-south-1
+#   aws bedrock list-foundation-models  --region ap-south-1 --by-output-modality TEXT
+# then evaluate (docs/milestone-6/Model_Selection.md) and set the three ai_model_* variables.
+variable "ai_runtime_image" {
+  description = "Agent image in the ai-agent repository (URI with tag or digest). null: the AgentCore runtime is not created."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.ai_runtime_image == null || (var.ai_model_id != null && length(var.ai_model_resource_arns) > 0)
+    error_message = "ai_runtime_image is set, so ai_model_id and ai_model_resource_arns must be set too: the agent cannot run without an approved model."
+  }
+}
+
+variable "ai_model_id" {
+  description = "Bedrock model or inference profile ID the agent calls. No default on purpose."
+  type        = string
+  default     = null
+}
+
+variable "ai_model_region" {
+  description = "Region of the Bedrock endpoint. null: the deployment Region."
+  type        = string
+  default     = null
+}
+
+variable "ai_model_resource_arns" {
+  description = "Exactly the Bedrock resources the agent may invoke: the inference profile ARN and the foundation-model ARN in every Region that profile routes to. Empty: the agent may invoke no model."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for a in var.ai_model_resource_arns : can(regex("^arn:[^:]+:bedrock:[a-z0-9-]*:[0-9]*:(foundation-model|inference-profile|application-inference-profile)/[^*]+$", a))])
+    error_message = "Each entry must be a full Bedrock foundation-model or inference-profile ARN without wildcards in the model name."
+  }
+}
+
+variable "ai_guardrail_arn" {
+  description = "Optional Bedrock guardrail the agent applies (ARN, for the IAM policy)."
+  type        = string
+  default     = null
+}
+
+variable "ai_guardrail_id" {
+  type    = string
+  default = null
+}
+
+variable "ai_guardrail_version" {
+  type    = string
+  default = null
+}
+
+variable "ai_invoke_timeout_seconds" {
+  description = "Longest time the worker waits for one investigation. Also set SOC_AI_INVOKE_TIMEOUT_SECONDS for the worker to this value."
+  type        = number
+  default     = 300
+  validation {
+    condition     = var.ai_invoke_timeout_seconds >= 60 && var.ai_invoke_timeout_seconds <= 840
+    error_message = "ai_invoke_timeout_seconds must be between 60 and 840."
+  }
+}
+
+variable "ai_runtime_extra_environment" {
+  description = "Further non-secret settings of the agent container, e.g. SOC_AI_MAX_TURNS. Never credentials."
+  type        = map(string)
+  default     = {}
+}
+
+variable "ai_alarm_topic_arns" {
+  description = "SNS topics notified when the AI queue backs up or its dead-letter queue is not empty."
+  type        = list(string)
+  default     = []
+}
+

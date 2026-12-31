@@ -14,7 +14,7 @@ from soc_workers import runtime
 from soc_workers.alerts import MAX_ATTEMPTS, AlertDispatcher, EscalationPolicy
 from soc_workers.detection.engine import Engine
 from soc_workers.detection.rules import load_rules
-from soc_workers.detection.sink import AlertPolicy, DetectionSink
+from soc_workers.detection.sink import AiPolicy, AlertPolicy, DetectionSink
 from soc_workers.detection.worker import DetectionWorker
 from soc_workers.stream import Batch, Checkpoints, StreamConsumer
 
@@ -288,6 +288,38 @@ def test_no_escalation_once_someone_owns_or_triaged_the_incident(factory, sql, s
     assert sql("SELECT i.reference FROM notification_records n JOIN incidents i ON i.id = n.incident_id "
                "WHERE n.event_type = 'escalation'") == [("INC-000003",)]
     assert AlertDispatcher(factory, sns.client).escalate_once() == 0                # no escalation topic: nothing queued
+
+
+# --- AI investigation queueing ----------------------------------------------------------------------
+def test_ai_investigation_is_queued_with_the_incident_only_for_configured_severities(factory, sql):
+    engine, sink = make(factory)                                         # default policy: nothing is queued
+    assert detect(engine, sink, ips_events(1, severity="critical")) == ["created"]
+    assert sql("SELECT count(*) FROM ai_investigations")[0][0] == 0
+
+    sink = DetectionSink(factory, mode="enforce", ai=AiPolicy(severities=frozenset({"critical", "high"}), daily_limit=2))
+    engine = Engine(RULES)
+    engine.set_enabled(sink.sync_rules(RULES))
+    out = detect(engine, sink, ips_events(1, severity="critical", src="203.0.113.201", dev="FGTESTSN00000011"))
+    out += detect(engine, sink, ips_events(1, severity="critical", src="203.0.113.201", dev="FGTESTSN00000011"))   # joins
+    assert out[0] == "created" and "created" not in out[1:]
+    rows = sql("SELECT a.trigger, a.status, a.enqueued_at, a.requested_by, i.severity FROM ai_investigations a "
+               "JOIN incidents i ON i.id = a.incident_id")
+    assert len(rows) == 1 and rows[0][:4] == ("auto", "queued", None, None) and rows[0][4] in ("critical", "high")
+    # the daily limit is a cost guard: the incident is still created, the investigation is not queued
+    for k in range(3):
+        detect(engine, sink, ips_events(1, severity="critical", src=f"203.0.113.{210 + k}", dev=f"FGTESTSN000000{20 + k}"))
+    assert sql("SELECT count(*) FROM ai_investigations")[0][0] == 2 and sink.stats["ai_skipped_daily_limit"] == 2
+    assert sql("SELECT count(*) FROM incidents")[0][0] == 5 and sink.stats["ai_queued"] == 2
+    with pytest.raises(ValueError):
+        AiPolicy(severities=frozenset({"urgent"}))
+
+
+def test_observe_mode_never_queues_an_investigation(factory, sql):
+    sink = DetectionSink(factory, mode="observe", ai=AiPolicy(severities=frozenset({"critical", "high"})))
+    engine = Engine(RULES)
+    engine.set_enabled(sink.sync_rules(RULES))
+    assert detect(engine, sink, ips_events(1, severity="critical")) == ["observed"]
+    assert sql("SELECT count(*) FROM ai_investigations")[0][0] == 0
 
 
 # --- end to end ----------------------------------------------------------------------------------------------

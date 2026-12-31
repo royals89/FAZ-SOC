@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test ai-test
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -52,3 +52,6 @@ rules-test: ## Run every detection rule's own test cases (synthetic events)
 
 workers-test: ## Detection engine, stream consumer, incident/alert and indexer tests (real PostgreSQL, emulated Kinesis/SNS, OpenSearch stub)
 	cd workers && python -m pytest -q tests
+
+ai-test: ## AI investigation: tools, agent loop, runtime contract, queue worker, DB roles (real PostgreSQL + Strands loop; FAKE model, emulated SQS, stub AgentCore). Needs: pip install -e "ai[runtime,test]"
+	cd ai && python -m pytest -q tests

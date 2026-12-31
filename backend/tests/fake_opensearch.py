@@ -107,6 +107,9 @@ class FakeOpenSearch:
             if kind == "term":
                 (field, v), = spec.items()
                 return d.get(field) == v
+            if kind == "terms":
+                (field, values), = spec.items()
+                return d.get(field) in values
             if kind == "match":
                 (field, m), = spec.items()
                 assert m["operator"] == "and"

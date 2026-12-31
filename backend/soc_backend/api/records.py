@@ -1,21 +1,22 @@
 """Read APIs over records produced by later milestones' workers:
 /api/v1/detections, /api/v1/ai/investigations, /api/v1/reports, /api/v1/audit.
 
-The detection engine (Milestone 5), AI worker (Milestone 6) and report worker
-(Milestone 8) do not exist yet. Endpoints that would start their work answer
-503 with a specific code instead of creating records nothing will process.
+The report worker (Milestone 8) does not exist yet: endpoints that would start
+its work answer 503 with a specific code instead of creating records nothing
+will process. AI investigations are queued here and run by the AI worker
+(ai/soc_ai); when the AI service is not enabled the request is refused the same way.
 """
 
 from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,7 +24,7 @@ from .. import audit
 from ..deps import Principal, actor_for, DB, require
 from ..errors import ApiError, not_found
 from ..models import (AiEvidenceReference, AiInvestigation, AiToolCall, AuditEvent, DetectionResult, DetectionRule,
-                      DetectionRuleVersion, Report, ReportSchedule)
+                      DetectionRuleVersion, Incident, Report, ReportSchedule)
 from ..pagination import Page, PageParams, paginate
 from ..schemas import In, Out, Str255
 from .inventory import apply_changes, conflict
@@ -132,10 +133,18 @@ def list_results(incident_id: uuid.UUID | None = None, devid: str | None = Query
 class InvestigationOut(Out):
     id: uuid.UUID
     incident_id: uuid.UUID
+    trigger: str
     status: str
     model_id: str | None
+    prompt_version: str | None
     summary: str | None
     error: str | None
+    # Suggested by the AI. The incident's own severity comes from the detection engine and is not changed.
+    suggested_severity: str | None = None
+    assessment: str | None = None
+    confidence: str | None = None
+    review_status: str
+    reviewed_at: datetime | None
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
@@ -160,12 +169,27 @@ class InvestigationDetail(InvestigationOut):
     output: dict | None
     input_tokens: int | None
     output_tokens: int | None
+    review_note: str | None
     evidence: list[EvidenceOut]
     tool_calls: list[ToolCallOut]
 
 
 class InvestigationRequest(In):
     incident_id: uuid.UUID
+
+
+class InvestigationReview(In):
+    decision: Literal["accepted", "rejected"]
+    note: str | None = Field(default=None, max_length=4000)
+
+
+def _inv(inv: AiInvestigation) -> dict:
+    sub = (inv.output or {}).get("submission") or {}
+    d = {c: getattr(inv, c) for c in ("id", "incident_id", "trigger", "status", "model_id", "prompt_version", "summary",
+                                      "error", "review_status", "reviewed_at", "started_at", "completed_at",
+                                      "created_at", "output", "input_tokens", "output_tokens", "review_note")}
+    return {**d, "suggested_severity": sub.get("suggested_severity"), "assessment": sub.get("assessment"),
+            "confidence": sub.get("confidence")}
 
 
 @ai.get("", response_model=Page[InvestigationOut], summary="List AI investigations")
@@ -175,7 +199,7 @@ def list_investigations(incident_id: uuid.UUID | None = None, page: PageParams =
     if incident_id:
         stmt = stmt.where(AiInvestigation.incident_id == incident_id)
     rows, total = paginate(db, stmt.order_by(AiInvestigation.created_at.desc(), AiInvestigation.id), page)
-    return Page(items=rows, total=total, limit=page.limit, offset=page.offset)
+    return Page[InvestigationOut](items=[_inv(r) for r in rows], total=total, limit=page.limit, offset=page.offset)
 
 
 @ai.get("/{investigation_id}", response_model=InvestigationDetail, summary="Get one investigation with evidence")
@@ -188,15 +212,54 @@ def get_investigation(investigation_id: uuid.UUID, p: Principal = Depends(requir
                     .order_by(AiEvidenceReference.created_at, AiEvidenceReference.id)).all()
     calls = db.scalars(select(AiToolCall).where(AiToolCall.investigation_id == inv.id)
                        .order_by(AiToolCall.sequence)).all()
-    return InvestigationDetail(**InvestigationOut.model_validate(inv).model_dump(), output=inv.output,
-                               input_tokens=inv.input_tokens, output_tokens=inv.output_tokens,
-                               evidence=[EvidenceOut.model_validate(e) for e in ev],
-                               tool_calls=[ToolCallOut.model_validate(c) for c in calls])
+    return InvestigationDetail.model_validate({**_inv(inv), "evidence": ev, "tool_calls": calls})
 
 
-@ai.post("", status_code=202, summary="Request an AI investigation (not available until the AI worker exists)")
-def request_investigation(body: InvestigationRequest, p: Principal = Depends(require("ai.request"))):
-    raise ApiError(503, "ai_not_configured", "AI investigation is not implemented yet")
+@ai.post("", status_code=202, response_model=InvestigationOut,
+         summary="Queue an AI investigation of an incident (runs asynchronously)")
+def request_investigation(body: InvestigationRequest, request: Request,
+                          p: Principal = Depends(require("ai.request")), db: Session = DB):
+    settings = request.app.state.settings
+    if not settings.ai_enabled:
+        raise ApiError(503, "ai_not_configured", "AI investigation is not enabled in this deployment")
+    if db.get(Incident, body.incident_id) is None:
+        raise not_found("incident")
+    day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    today = db.scalar(select(func.count()).select_from(AiInvestigation).where(AiInvestigation.created_at >= day)) or 0
+    if today >= settings.ai_daily_limit:
+        raise ApiError(429, "ai_daily_limit_reached",
+                       f"The daily limit of {settings.ai_daily_limit} AI investigations is used up")
+    inv = AiInvestigation(incident_id=body.incident_id, requested_by=p.user.id, trigger="analyst", status="queued")
+    db.add(inv)
+    try:
+        db.flush()            # the partial unique index allows one queued or running investigation per incident
+    except IntegrityError as e:
+        db.rollback()
+        raise ApiError(409, "investigation_in_progress",
+                       "An investigation of this incident is already queued or running") from e
+    db.refresh(inv)
+    audit.record(db, actor_for(request, p), "ai.investigation.request", resource_type="ai_investigation",
+                 resource_id=inv.id, details={"incident_id": str(body.incident_id)})
+    return _inv(inv)
+
+
+@ai.post("/{investigation_id}/review", response_model=InvestigationOut,
+         summary="Record the analyst's review of a completed investigation")
+def review_investigation(investigation_id: uuid.UUID, body: InvestigationReview, request: Request,
+                         p: Principal = Depends(require("ai.review")), db: Session = DB):
+    inv = db.get(AiInvestigation, investigation_id, with_for_update=True)
+    if inv is None:
+        raise not_found("investigation")
+    if inv.status != "completed":
+        raise ApiError(409, "not_reviewable", "Only a completed investigation can be reviewed")
+    if inv.review_status != "pending":
+        raise ApiError(409, "already_reviewed", "This investigation was already reviewed")
+    inv.review_status, inv.reviewed_by, inv.review_note = body.decision, p.user.id, body.note
+    inv.reviewed_at = datetime.now(timezone.utc)
+    db.flush()
+    audit.record(db, actor_for(request, p), "ai.investigation.review", resource_type="ai_investigation",
+                 resource_id=inv.id, details={"decision": body.decision, "incident_id": str(inv.incident_id)})
+    return _inv(inv)
 
 
 # --- Reports ----------------------------------------------------------------------------------

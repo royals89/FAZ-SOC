@@ -27,3 +27,4 @@ discovery-output/
 .DS_Store
 .idea/
 .vscode/
+*.egg-info/

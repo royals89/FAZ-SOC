@@ -135,7 +135,7 @@ def test_migration_downgrade_and_upgrade_round_trip():
         migrate(eng)
         with eng.connect() as c:
             assert c.execute(text(count)).scalar() == 29
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
         migrate(eng, "base", down=True)
         with eng.connect() as c:
             assert c.execute(text(count)).scalar() == 0 and c.execute(text(leftovers)).scalar() == 0
@@ -169,7 +169,7 @@ def test_runtime_role_cannot_tamper_with_audit_or_roles(engine):
         with api.begin() as c:
             c.execute(text("INSERT INTO audit_events (actor_label, action, outcome) VALUES ('api', 'ok.insert', 'success')"))
             c.execute(text("INSERT INTO sites (code, name) VALUES ('R1', 'allowed')"))
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
         forbidden = [
             "UPDATE audit_events SET action = 'x'", "DELETE FROM audit_events", "TRUNCATE audit_events",
             "ALTER TABLE audit_events DISABLE TRIGGER USER", "DROP TRIGGER trg_audit_events_immutable ON audit_events",

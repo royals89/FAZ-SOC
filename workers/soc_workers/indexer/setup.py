@@ -40,10 +40,12 @@ def apply_retention(client: OpenSearchClient, days: int) -> str:
 
 
 def apply_security(client: OpenSearchClient, indexer_role_arn: str, reader_role_arn: str) -> None:
+    """reader_role_arn may list several roles separated by commas (backend, AI agent runtime)."""
+    readers = [a.strip() for a in reader_role_arn.split(",") if a.strip()]
     for name, role in SECURITY_ROLES.items():
         client.request("PUT", f"/_plugins/_security/api/roles/{name}", body=role)
-    for name, arn in (("soc_indexer", indexer_role_arn), ("soc_reader", reader_role_arn)):
-        client.request("PUT", f"/_plugins/_security/api/rolesmapping/{name}", body={"backend_roles": [arn]})
+    for name, arns in (("soc_indexer", [indexer_role_arn]), ("soc_reader", readers)):
+        client.request("PUT", f"/_plugins/_security/api/rolesmapping/{name}", body={"backend_roles": arns})
 
 
 def main(argv: list[str]) -> int:

@@ -121,7 +121,10 @@ data "aws_iam_policy_document" "collector_publisher" {
 #   soc_migrator  schema owner, used only while running migrations
 #   soc_worker    stream workers: detections, incidents, checkpoints (no users, sessions or configuration)
 data "aws_iam_policy_document" "db_connect" {
-  for_each = { backend = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker" }
+  for_each = {
+    backend   = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker",
+    ai-worker = "soc_ai", ai-agent = "soc_ai_reader",
+  }
 
   statement {
     sid       = "ConnectAsOneDatabaseUser"
@@ -246,6 +249,131 @@ data "aws_iam_policy_document" "opensearch_admin" {
   }
 }
 
+# --- Milestone 6: AI investigation ------------------------------------------------------------
+locals {
+  ai_queue_name      = "ai-investigations"
+  ai_queue_arns      = [for n in [local.ai_queue_name, "${local.ai_queue_name}-dlq"] : "arn:${local.partition}:sqs:${var.aws_region}:${local.account_id}:${local.name_prefix}-${n}"]
+  ai_runtime_name    = "soc_${var.environment}_investigator"
+  ai_runtime_arn_any = "arn:${local.partition}:bedrock-agentcore:${var.aws_region}:${local.account_id}:runtime/${local.ai_runtime_name}-*"
+  # A message stays hidden for longer than one investigation can take (worker: timeout + 120 s).
+  ai_queue_visibility_seconds = var.ai_invoke_timeout_seconds + 180
+}
+
+# The queue worker starts investigations and stores results. It cannot call a model, read events
+# or read the archive: that is the agent runtime's role, below.
+data "aws_iam_policy_document" "ai_worker" {
+  source_policy_documents = [data.aws_iam_policy_document.db_connect["ai-worker"].json]
+
+  statement {
+    sid       = "InvestigationQueue"
+    actions   = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes"]
+    resources = [local.ai_queue_arns[0]]
+  }
+
+  statement {
+    sid       = "QueueEncryption"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [module.kms.key_arns["data"]]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["sqs.${var.aws_region}.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "InvokeInvestigationAgent"
+    actions   = ["bedrock-agentcore:InvokeAgentRuntime"]
+    resources = [local.ai_runtime_arn_any]
+  }
+
+  statement {
+    sid       = "AiMetrics"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["SOC/AI"]
+    }
+  }
+}
+
+# Everything the agent can do in AWS. Read-only evidence access plus model invocation; no write to
+# any SOC data store, no SNS, no SQS, no Kinesis, no IAM, no EC2, no SSM.
+data "aws_iam_policy_document" "ai_agent" {
+  source_policy_documents = [data.aws_iam_policy_document.db_connect["ai-agent"].json]
+
+  dynamic "statement" {
+    for_each = length(var.ai_model_resource_arns) > 0 ? [1] : []
+    content {
+      sid       = "InvokeApprovedModelsOnly"
+      actions   = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+      resources = var.ai_model_resource_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.ai_guardrail_arn == null ? [] : [1]
+    content {
+      sid       = "ApplyGuardrail"
+      actions   = ["bedrock:ApplyGuardrail"]
+      resources = [var.ai_guardrail_arn]
+    }
+  }
+
+  statement {
+    sid       = "SearchEvents"
+    actions   = ["es:ESHttpPost"]
+    resources = ["${local.opensearch_domain_arn}/soc-events-*/_search"]
+  }
+
+  statement {
+    sid       = "ArchiveQueries"
+    actions   = ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults", "athena:StopQueryExecution"]
+    resources = ["arn:${local.partition}:athena:${var.aws_region}:${local.account_id}:workgroup/${local.name_prefix}"]
+  }
+
+  statement {
+    sid     = "ArchiveCatalog"
+    actions = ["glue:GetDatabase", "glue:GetTable", "glue:GetPartitions"]
+    resources = [
+      "arn:${local.partition}:glue:${var.aws_region}:${local.account_id}:catalog",
+      "arn:${local.partition}:glue:${var.aws_region}:${local.account_id}:database/soc_${var.environment}",
+      "arn:${local.partition}:glue:${var.aws_region}:${local.account_id}:table/soc_${var.environment}/raw_events",
+    ]
+  }
+
+  statement {
+    sid       = "ReadRawArchive"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:${local.partition}:s3:::${local.bucket_names.raw}/${local.raw_prefix_root}*"]
+  }
+
+  statement {
+    sid       = "ListArchiveBuckets"
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    resources = ["arn:${local.partition}:s3:::${local.bucket_names.raw}", "arn:${local.partition}:s3:::${local.bucket_names.athena_results}"]
+  }
+
+  statement {
+    sid       = "AthenaResults"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"]
+    resources = ["arn:${local.partition}:s3:::${local.bucket_names.athena_results}/*"]
+  }
+
+  statement {
+    sid       = "ArchiveEncryption"
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+    resources = [module.kms.key_arns["data"]]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.aws_region}.amazonaws.com"]
+    }
+  }
+}
+
 module "iam" {
   source = "../../modules/iam"
 
@@ -277,6 +405,10 @@ module "iam" {
     db-migrator = {
       description = "Schema migrations: connect to PostgreSQL as soc_migrator only"
       policy_json = data.aws_iam_policy_document.db_connect["db-migrator"].json
+    }
+    ai-worker = {
+      description = "AI queue worker: investigation queue, invoke the agent runtime, PostgreSQL as soc_ai"
+      policy_json = data.aws_iam_policy_document.ai_worker.json
     }
   }
 }
@@ -459,6 +591,7 @@ module "opensearch" {
   client_role_arns = [
     module.iam.function_role_arns["opensearch-indexer"],
     module.iam.function_role_arns["backend"],
+    module.ai_runtime.role_arn,
   ]
 
   data_instance_type         = var.opensearch_data_instance_type
@@ -480,4 +613,53 @@ module "sns" {
     alerts     = { display_name = "SOC alerts", subscriptions = var.alert_subscriptions }
     escalation = { display_name = "SOC escalation", subscriptions = var.escalation_subscriptions }
   }
+}
+
+# --- Milestone 6: AI investigation queue and agent runtime ------------------------------------
+module "ai_queue" {
+  source = "../../modules/sqs"
+
+  name_prefix                = local.name_prefix
+  name                       = local.ai_queue_name
+  kms_key_arn                = module.kms.key_arns["data"]
+  visibility_timeout_seconds = local.ai_queue_visibility_seconds
+  max_receive_count          = 5
+  alarm_topic_arns           = var.ai_alarm_topic_arns
+}
+
+# The execution role and security group are always created (no running cost). The runtime itself
+# is created only when var.ai_runtime_image is set, after the model has been chosen and approved.
+module "ai_runtime" {
+  source = "../../modules/ai-runtime"
+
+  name_prefix        = local.name_prefix
+  runtime_name       = local.ai_runtime_name
+  container_uri      = var.ai_runtime_image
+  policy_json        = data.aws_iam_policy_document.ai_agent.json
+  ecr_repository_arn = module.ecr.repository_arns["ai-agent"]
+
+  vpc_id                       = module.network.vpc_id
+  vpc_cidr_block               = module.network.vpc_cidr_block
+  subnet_ids                   = module.network.private_subnets[*].id
+  db_security_group_id         = module.rds.security_group_id
+  opensearch_security_group_id = module.opensearch.security_group_id
+  endpoints_security_group_id  = module.network.endpoints_security_group_id
+
+  environment_variables = merge({
+    AWS_REGION              = var.aws_region
+    SOC_AI_MODEL_ID         = var.ai_model_id == null ? "" : var.ai_model_id
+    SOC_AI_MODEL_REGION     = coalesce(var.ai_model_region, var.aws_region)
+    SOC_AI_TIMEOUT_SECONDS  = tostring(var.ai_invoke_timeout_seconds - 30)
+    SOC_DB_HOST             = module.rds.address
+    SOC_DB_NAME             = module.rds.database_name
+    SOC_DB_USER             = "soc_ai_reader"
+    SOC_DB_AUTH             = "iam"
+    SOC_OPENSEARCH_ENDPOINT = "https://${module.opensearch.endpoint}"
+    SOC_OPENSEARCH_AUTH     = "sigv4"
+    SOC_ATHENA_DATABASE     = module.glue_athena.database_name
+    SOC_ATHENA_WORKGROUP    = module.glue_athena.workgroup_name
+    }, var.ai_guardrail_id == null ? {} : {
+    SOC_AI_GUARDRAIL_ID      = var.ai_guardrail_id
+    SOC_AI_GUARDRAIL_VERSION = var.ai_guardrail_version
+  }, var.ai_runtime_extra_environment)
 }

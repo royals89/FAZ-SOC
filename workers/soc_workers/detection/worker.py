@@ -22,7 +22,7 @@ from ..normalize import BadEnvelope, decode_line, to_event
 from ..stream import Batch, Checkpoints, StreamConsumer
 from .engine import Engine
 from .rules import MAX_WINDOW, load_rules
-from .sink import AlertPolicy, DetectionSink
+from .sink import AiPolicy, AlertPolicy, DetectionSink
 
 log = logging.getLogger("soc.detection")
 CONSUMER = "detection"
@@ -132,7 +132,9 @@ def main() -> None:
     base_url = env("SOC_PUBLIC_BASE_URL")
     sink = DetectionSink(factory, mode=mode, alerts=AlertPolicy(
         topic_arn=env("SOC_ALERT_TOPIC_ARN"), min_severity=env("SOC_ALERT_MIN_SEVERITY", "high"),
-        max_per_10_minutes=int(env("SOC_ALERT_MAX_PER_10MIN", "30")), public_base_url=base_url))
+        max_per_10_minutes=int(env("SOC_ALERT_MAX_PER_10MIN", "30")), public_base_url=base_url),
+        ai=AiPolicy(severities=frozenset(x.strip() for x in env("SOC_AI_AUTO_SEVERITIES", "").split(",") if x.strip()),
+                    daily_limit=int(env("SOC_AI_AUTO_DAILY_LIMIT", "100"))))
     engine = Engine(rules, max_keys=int(env("SOC_DETECTION_MAX_KEYS", "100000")))
     engine.set_enabled(sink.sync_rules(rules))
     worker = DetectionWorker(engine, sink, runtime.DeadLetters(factory, CONSUMER))
@@ -167,7 +169,7 @@ def main() -> None:
     if env("SOC_CLOUDWATCH_NAMESPACE"):
         cw = aws.client("cloudwatch", region_name=region, endpoint_url=env("AWS_ENDPOINT_URL_CLOUDWATCH"))
         counters = {"events", "bad_envelopes", "results", "duplicates", "incidents_created", "incidents_joined",
-                    "alerts_queued", "alerts_suppressed", "alerts_sent", "alerts_failed_attempts", "alerts_abandoned",
+                    "alerts_queued", "alerts_suppressed", "ai_queued", "ai_skipped_daily_limit", "alerts_sent", "alerts_failed_attempts", "alerts_abandoned",
                     "handler_failures", "read_throttled", "dead_letters", "engine_keys_evicted", "engine_entries_evicted"}
         threading.Thread(target=runtime.cloudwatch_loop, name="metrics", daemon=True,
                          args=(stop, cw, env("SOC_CLOUDWATCH_NAMESPACE"), metrics, counters, {"lag_ms", "tracked_keys"})).start()

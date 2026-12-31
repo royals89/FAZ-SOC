@@ -18,7 +18,7 @@ from ..models import Incident
 from ..security import sessions
 
 router = APIRouter(tags=["system"])
-EXPECTED_SCHEMA_REVISION = "0002"
+EXPECTED_SCHEMA_REVISION = "0003"
 
 
 def _db_status(request: Request) -> dict:
@@ -41,6 +41,24 @@ def health(request: Request):
     return JSONResponse({"status": "ok" if ok else "unavailable"}, status_code=200 if ok else 503)
 
 
+def _ai_status(request: Request) -> dict:
+    """Queue state as the database sees it. It says nothing about whether the model answers well."""
+    if not request.app.state.settings.ai_enabled:
+        return {"ok": False, "detail": "not enabled (SOC_AI_ENABLED is not set)"}
+    try:
+        with request.app.state.session_factory() as db:
+            queued, running, oldest, last_done = db.execute(text(
+                "SELECT count(*) FILTER (WHERE status = 'queued'), count(*) FILTER (WHERE status = 'running'), "
+                "EXTRACT(EPOCH FROM now() - min(created_at) FILTER (WHERE status = 'queued')), "
+                "max(completed_at) FILTER (WHERE status = 'completed') FROM ai_investigations")).one()
+    except Exception:
+        return {"ok": False, "detail": "queue state unavailable"}
+    waiting = int(oldest or 0)
+    return {"ok": waiting < 1800, "detail": "ok" if waiting < 1800 else "requests have been waiting for over 30 minutes",
+            "queued": queued, "running": running, "oldest_queued_seconds": waiting,
+            "last_completed_at": last_done.isoformat() if last_done else None}
+
+
 @router.get("/health/details", summary="Component status")
 def health_details(request: Request, p: Principal = Depends(require("dashboard.read"))):
     app_state = request.app.state
@@ -50,7 +68,7 @@ def health_details(request: Request, p: Principal = Depends(require("dashboard.r
         "database": _db_status(request),
         "identity_provider": {"configured": app_state.oidc is not None},
         "event_store": {"ok": ev_ok, "detail": ev_detail},
-        "ai_investigation": {"ok": False, "detail": "not implemented"},
+        "ai_investigation": _ai_status(request),
         "report_worker": {"ok": False, "detail": "not implemented"},
         "stream_clients": app_state.stream_clients,
     }

@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from soc_backend import audit
-from soc_backend.models import (SEVERITIES, DetectionResult, DetectionRule, DetectionRuleVersion, Firewall, Incident,
+from soc_backend.models import (SEVERITIES, AiInvestigation, DetectionResult, DetectionRule, DetectionRuleVersion, Firewall, Incident,
                                 IncidentEvent, NotificationRecord)
 
 from .engine import Detection
@@ -55,14 +55,28 @@ def _description(d: Detection) -> str:
             f"Evidence: {ev}.\nEvents in this detection: {d.event_count}.")
 
 
+@dataclass
+class AiPolicy:
+    """Which new incidents get an AI investigation queued. Empty = none (the default).
+    Queueing is one INSERT in the incident's transaction; detection never waits for the AI."""
+    severities: frozenset[str] = frozenset()
+    daily_limit: int = 100            # automatic investigations per UTC day; a cost guard
+
+    def __post_init__(self) -> None:
+        unknown = set(self.severities) - set(SEVERITIES)
+        if unknown:
+            raise ValueError(f"unknown severity in AI policy: {sorted(unknown)}")
+
+
 class DetectionSink:
-    def __init__(self, factory: sessionmaker, *, mode: str = "observe", alerts: AlertPolicy | None = None) -> None:
+    def __init__(self, factory: sessionmaker, *, mode: str = "observe", alerts: AlertPolicy | None = None,
+                 ai: AiPolicy | None = None) -> None:
         if mode not in ("observe", "enforce"):
             raise ValueError("mode must be observe or enforce")
-        self.factory, self.mode, self.alerts = factory, mode, alerts or AlertPolicy()
+        self.factory, self.mode, self.alerts, self.ai = factory, mode, alerts or AlertPolicy(), ai or AiPolicy()
         self._versions: dict[str, object] = {}
         self.stats = {"results": 0, "duplicates": 0, "incidents_created": 0, "incidents_joined": 0,
-                      "alerts_queued": 0, "alerts_suppressed": 0}
+                      "alerts_queued": 0, "alerts_suppressed": 0, "ai_queued": 0, "ai_skipped_daily_limit": 0}
 
     # --- rules -----------------------------------------------------------------------------------
     def sync_rules(self, rules: list[Rule]) -> set[str]:
@@ -141,6 +155,7 @@ class DetectionSink:
                                       "detection_result_id": str(rid)})
                 self.stats["incidents_created"] += 1
                 self._queue_alert(db, inc, d)
+                self._queue_investigation(db, inc)
             else:
                 inc.last_event_at = max(inc.last_event_at or _dt(d.last_event_at), _dt(d.last_event_at))
                 inc.version += 1
@@ -148,6 +163,19 @@ class DetectionSink:
             db.execute(text("UPDATE detection_results SET incident_id = :i WHERE id = :r"), {"i": inc.id, "r": rid})
             self._link_events(db, inc, d)
             return outcome
+
+    def _queue_investigation(self, db: Session, inc: Incident) -> None:
+        if inc.severity not in self.ai.severities:
+            return
+        day = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        today = db.scalar(select(func.count()).select_from(AiInvestigation).where(
+            AiInvestigation.trigger == "auto", AiInvestigation.created_at >= day)) or 0
+        if today >= self.ai.daily_limit:
+            self.stats["ai_skipped_daily_limit"] += 1
+            log.warning("AI investigation not queued for %s: daily limit of %d reached", inc.reference, self.ai.daily_limit)
+            return
+        db.add(AiInvestigation(incident_id=inc.id, trigger="auto", status="queued"))
+        self.stats["ai_queued"] += 1
 
     def _link_events(self, db: Session, inc: Incident, d: Detection) -> None:
         have = db.scalar(select(func.count()).select_from(IncidentEvent).where(IncidentEvent.incident_id == inc.id)) or 0

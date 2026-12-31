@@ -38,6 +38,7 @@ class EventQuery:
     text: str | None = None
     limit: int = 50
     cursor: str | None = None
+    event_types: tuple[str, ...] | None = None      # e.g. ("utm", "event"); None = all
 
 
 class EventStore(Protocol):
@@ -104,6 +105,8 @@ class OpenSearchEventStore:
         for field, value in (("device_id", q.devid), ("src_ip", q.srcip), ("dst_ip", q.dstip), ("action", q.action)):
             if value:
                 filters.append({"term": {field: value}})
+        if q.event_types:
+            filters.append({"terms": {"event_type": list(q.event_types)}})
         boolq: dict = {"filter": filters}
         if q.text:
             # A plain match query: the text is data, never query syntax.

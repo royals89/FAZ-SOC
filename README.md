@@ -12,7 +12,8 @@ Centralized SOC platform for FortiAnalyzer 7.6.9 logs on AWS (ap-south-1): durab
 | 3 — Streaming and archive | Terraform for Kinesis, Firehose, S3 archive, Glue/Athena and optional VPC endpoints written and validated offline; archive verification tool tested against emulated services; **not planned against or applied to AWS**. OpenSearch not included. See [report](docs/milestone-3/Milestone_3_Report.md) |
 | 4 — Backend and database | API, PostgreSQL schema and migrations, single sign-on (OIDC), role-based access, audit trail written; 121 tests pass against a local PostgreSQL and a **fake** identity provider; RDS Terraform validated offline; **not deployed, no real identity provider tested**. Event search, AI and report generation answer "not available". See [report](docs/milestone-4/Milestone_4_Report.md) |
 | 5 — Detection and OpenSearch | Deterministic rule engine (16 rules, all **unverified hypotheses**), incident creation, SNS alerting, OpenSearch indexer and event search, Terraform for the search domain and alert topics written; 126 worker tests pass on **synthetic** events with a local PostgreSQL and emulated Kinesis/SNS; OpenSearch code also passes against a real local OpenSearch 3.9.0 node; **not deployed, no real logs, not tested on the AWS OpenSearch service**. See [report](docs/milestone-5/Milestone_5_Report.md) |
-| 6–10 | NOT IMPLEMENTED |
+| 6 — AI investigation | Investigation agent (Strands Agents on Bedrock AgentCore Runtime) with nine read-only tools, evidence checks, SQS queue worker, API and analyst review, Terraform for the queue, roles and runtime written; 72 tests pass with the real agent SDKs, a local PostgreSQL and OpenSearch node, emulated SQS and a **FAKE model**; **no real model called, no model chosen, not deployed, investigation quality NOT TESTED**. Off by default. See [report](docs/milestone-6/Milestone_6_Report.md) |
+| 7–10 | NOT IMPLEMENTED |
 
 No AWS resources have been created. No FortiAnalyzer has been touched. Nothing here is deployed.
 
@@ -20,20 +21,21 @@ No AWS resources have been created. No FortiAnalyzer has been touched. Nothing h
 
 | Path | Content | Milestone |
 |---|---|---|
-| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr`, `kinesis`, `firehose`, `s3`, `glue-athena`, `vpc-endpoints`, `rds`, `opensearch`, `sns` | 1, 3, 4, 5 |
+| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr`, `kinesis`, `firehose`, `s3`, `glue-athena`, `vpc-endpoints`, `rds`, `opensearch`, `sns`, `sqs`, `ai-runtime` | 1, 3, 4, 5, 6 |
 | `infrastructure/terraform/environments/prod/` | Root module, example tfvars/backend, offline tests | 1 |
 | `infrastructure/terraform/bootstrap/` | Remote-state bucket | 1 |
 | `deployment/` | Host bootstrap, Docker daemon config, credential broker | 1–2 |
-| `docker-compose.yml` | Application stack (collector, publisher, backend, migration job, detection worker, indexer so far) | 2, 4, 5 |
+| `docker-compose.yml` | Application stack (collector, publisher, backend, migration job, detection worker, indexer, AI queue worker so far) | 2, 4, 5, 6 |
 | `backend/` | FastAPI backend and its tests | 4 |
 | `database/` | Alembic migrations and database role script | 4 |
 | `workers/` | Detection engine, incident and alert logic, OpenSearch indexer, and their tests | 5 |
 | `detection-rules/` | Detection rules (YAML) and indicator lists | 5 |
+| `ai/` | AI investigation: read-only evidence tools, Strands agent for Bedrock AgentCore Runtime, queue worker, and their tests | 6 |
 | `collector/` | Log collector and its tests | 2 |
 | `pipeline/` | Archive reader, end-to-end verification, synthetic test sender | 3 |
 | `scripts/discovery/` | Read-only AWS discovery | 0 |
-| `docs/` | Milestone documents | 0–5 |
-| `frontend/`, `ai-agent/`, `monitoring/`, `tests/` | Not created yet | 6–9 |
+| `docs/` | Milestone documents | 0–6 |
+| `frontend/`, `monitoring/`, `tests/` | Not created yet | 7–9 |
 
 ## Collector tests (offline, synthetic data)
 
@@ -86,6 +88,20 @@ make workers-test
 ```bash
 scripts/dev/start-test-opensearch.sh stop
 ```
+
+## AI investigation tests (local PostgreSQL, emulated SQS, stub AgentCore, FAKE model)
+
+Needs the same test database as the backend tests and the agent SDKs. No model is called and no AWS credentials are used.
+
+```bash
+pip install -e ./collector -e ./backend -e ./workers -e "./ai[runtime,test]"
+```
+
+```bash
+make ai-test
+```
+
+With `SOC_TEST_OPENSEARCH_URL` set (see above), two more tests run the event tools against the real local node.
 
 ## Terraform checks (offline, no credentials)
 

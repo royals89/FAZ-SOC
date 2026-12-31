@@ -108,6 +108,10 @@ def test_index_search_paginate_and_get_on_a_real_node(client, factory, sql):
     assert len(store.search(q(limit=100, srcip="203.0.113.9"))["items"]) == 20             # deny() source
     assert len(store.search(q(limit=100, action="deny", devid="FGTESTSN00000001"))["items"]) == 20
     assert len(store.search(q(limit=100, text="login failed"))["items"]) == 30
+    # event-type filter used by the AI evidence tools (security events = everything but traffic)
+    sec = store.search(q(limit=100, event_types=("utm", "event", "anomaly")))["items"]
+    assert len(sec) == 31 and {e["event_type"] for e in sec} == {"utm", "event"}
+    assert len(store.search(q(limit=100, event_types=("traffic",)))["items"]) == 20
     assert store.search(q(limit=100, text="message:* OR _exists_:raw"))["items"] == []   # syntax is not interpreted
     assert len(store.search(EventQuery(start=START + timedelta(seconds=40), end=START + timedelta(seconds=60), limit=100))["items"]) == 20
     one = store.get(seen[0])

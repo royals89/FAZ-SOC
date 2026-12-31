@@ -40,3 +40,11 @@ ui_client_cidrs = ["<cidr>"]
 # Database (Milestone 4). Needs private subnets in at least two Availability Zones.
 # db_instance_class = "db.m7g.large"
 # db_multi_az       = true
+
+# AI investigation (Milestone 6). Leave all of this unset until the model has been discovered,
+# evaluated and approved; the queue, roles and security group are created either way, the
+# AgentCore runtime only when ai_runtime_image is set.
+# ai_runtime_image       = "<account>.dkr.ecr.ap-south-1.amazonaws.com/soc-prod-ai-agent:<tag>"
+# ai_model_id            = "<inference profile or model ID from: aws bedrock list-inference-profiles --region ap-south-1>"
+# ai_model_resource_arns = ["<inference-profile ARN>", "<foundation-model ARN for each Region the profile routes to>"]
+# ai_alarm_topic_arns    = ["<SNS topic ARN>"]

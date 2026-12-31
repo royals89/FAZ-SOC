@@ -102,3 +102,25 @@ output "alert_topic_arns" {
   description = "SOC_ALERT_TOPIC_ARN (alerts) and SOC_ALERT_ESCALATION_TOPIC_ARN (escalation)."
   value       = module.sns.topic_arns
 }
+
+# --- Milestone 6 ---------------------------------------------------------------
+output "ai_queue_url" {
+  description = "SOC_AI_QUEUE_URL for the AI worker."
+  value       = module.ai_queue.queue_url
+}
+
+output "ai_agent_role_arn" {
+  description = "Execution role of the agent runtime. Add it to SOC_READER_ROLE_ARN (comma separated, after the backend role) when applying the OpenSearch access roles."
+  value       = module.ai_runtime.role_arn
+}
+
+output "ai_runtime_arn" {
+  description = "SOC_AI_RUNTIME_ARN for the AI worker. null until ai_runtime_image is set."
+  value       = module.ai_runtime.runtime_arn
+}
+
+output "ai_runtime_endpoint_name" {
+  description = "SOC_AI_RUNTIME_QUALIFIER for the AI worker."
+  value       = module.ai_runtime.endpoint_name
+}
+

@@ -32,6 +32,8 @@ INCIDENT_STATUSES = ("new", "triaged", "investigating", "contained", "resolved",
 DECISIONS = ("true_positive", "false_positive", "benign_expected", "escalated")
 DECISION_STATUSES = ("pending", "approved", "rejected")
 AI_STATUSES = ("queued", "running", "completed", "failed", "timed_out")
+AI_TRIGGERS = ("auto", "analyst")
+AI_REVIEW_STATUSES = ("pending", "accepted", "rejected")
 REPORT_STATUSES = ("queued", "running", "completed", "failed")
 NOTIFICATION_STATUSES = ("pending", "sent", "failed", "suppressed")
 
@@ -377,12 +379,28 @@ class DetectionResult(Base):
 
 class AiInvestigation(Base):
     __tablename__ = "ai_investigations"
-    __table_args__ = (CheckConstraint(_in("status", AI_STATUSES), name="status"),)
+    __table_args__ = (
+        CheckConstraint(_in("status", AI_STATUSES), name="status"),
+        CheckConstraint(_in("trigger", AI_TRIGGERS), name="trigger"),
+        CheckConstraint(_in("review_status", AI_REVIEW_STATUSES), name="review_status"),
+        CheckConstraint("(review_status = 'pending') = (reviewed_at IS NULL)", name="reviewed_when_not_pending"),
+        # At most one investigation per incident is waiting or running.
+        Index("uq_ai_investigations_active", "incident_id", unique=True,
+              postgresql_where=text("status IN ('queued', 'running')")),
+    )
 
     id: Mapped[uuid.UUID] = pk()
     incident_id: Mapped[uuid.UUID] = fk("incidents.id", ondelete="CASCADE")
     requested_by: Mapped[uuid.UUID | None] = fk("users.id", nullable=True, ondelete="SET NULL", index=False)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'analyst'"))
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'queued'"))
+    enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))   # sent to the queue
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    # Analyst review of the AI output. The AI never sets these.
+    review_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'pending'"))
+    reviewed_by: Mapped[uuid.UUID | None] = fk("users.id", nullable=True, ondelete="SET NULL", index=False)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(Text)
     model_id: Mapped[str | None] = mapped_column(String(128))
     prompt_version: Mapped[str | None] = mapped_column(String(32))
     summary: Mapped[str | None] = mapped_column(Text)

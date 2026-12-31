@@ -4,7 +4,7 @@
 #   collector, kinesis-publisher ........ Milestone 2 (this file)
 #   backend, db-migrate ................. Milestone 4 (this file)
 #   detection-worker, opensearch-indexer, opensearch-setup ... Milestone 5 (this file)
-#   ai-worker ........................... Milestone 6
+#   ai-worker ........................... Milestone 6 (this file; the agent itself runs in Bedrock AgentCore Runtime)
 #   frontend, reverse-proxy ............. Milestone 7
 #   report-worker, health-worker ........ Milestone 8
 #
@@ -15,6 +15,7 @@
 #   SOC_IMAGE_REGISTRY, SOC_IMAGE_TAG, SOC_COLLECTOR_PORT, SOC_FAZ_SOURCES, SOC_KINESIS_STREAM, AWS_REGION
 #   backend: SOC_PUBLIC_BASE_URL, SOC_DB_HOST, SOC_OIDC_ISSUER, SOC_OIDC_CLIENT_ID (see docs/milestone-4/Backend_Configuration.md)
 #   workers: SOC_OPENSEARCH_ENDPOINT, SOC_ALERT_TOPIC_ARN (see docs/milestone-5/Detection_Operations.md)
+#   ai-worker: SOC_AI_QUEUE_URL, SOC_AI_RUNTIME_ARN (see docs/milestone-6/AI_Operations.md)
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -138,6 +139,9 @@ services:
       SOC_API_DOCS_ENABLED: ${SOC_API_DOCS_ENABLED:-false}
       # Event search. Empty: the API answers 503 event_store_not_configured instead of empty results.
       SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      # AI investigation requests. false: the API answers 503 ai_not_configured. Set true only when ai-worker runs.
+      SOC_AI_ENABLED: ${SOC_AI_ENABLED:-false}
+      SOC_AI_DAILY_LIMIT: ${SOC_AI_DAILY_LIMIT:-200}
     volumes:
       # Short-lived credentials for the backend role only (rds-db:connect as soc_api).
       - /run/soc/creds/backend:/run/creds:ro
@@ -200,6 +204,9 @@ services:
       SOC_ALERT_ESCALATION_TOPIC_ARN: ${SOC_ALERT_ESCALATION_TOPIC_ARN:-}
       SOC_ALERT_MIN_SEVERITY: ${SOC_ALERT_MIN_SEVERITY:-high}
       SOC_ALERT_MAX_PER_10MIN: ${SOC_ALERT_MAX_PER_10MIN:-30}
+      # Empty: no AI investigation is requested automatically. Example: "critical,high".
+      SOC_AI_AUTO_SEVERITIES: ${SOC_AI_AUTO_SEVERITIES:-}
+      SOC_AI_AUTO_DAILY_LIMIT: ${SOC_AI_AUTO_DAILY_LIMIT:-100}
       SOC_CLOUDWATCH_NAMESPACE: SOC/Detection
     volumes:
       - /run/soc/creds/detection-worker:/run/creds:ro
@@ -235,6 +242,47 @@ services:
     cpus: 2.0
     cpu_shares: 1024
     mem_limit: 4g
+    stop_grace_period: 30s
+    healthcheck: *worker-health
+
+  # --- Milestone 6 -----------------------------------------------------------------------------
+  # AI investigation queue worker: PostgreSQL outbox -> SQS -> InvokeAgentRuntime -> stored result.
+  # It holds no model, event-store or archive permission; the agent runs in Bedrock AgentCore Runtime.
+  # Detection, incidents and alerts do not depend on this service.
+  ai-worker:
+    <<: *hardened
+    profiles: ["ai"] # start only after the model and runtime are approved: docker compose --profile ai up -d ai-worker
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_ai.worker"]
+    user: "2005:2005" # soc-ai
+    environment:
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_ai
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_HEALTH_PORT: "9105"
+      SOC_AI_QUEUE_URL: ${SOC_AI_QUEUE_URL:-}
+      SOC_AI_RUNTIME_ARN: ${SOC_AI_RUNTIME_ARN:-}
+      SOC_AI_RUNTIME_QUALIFIER: ${SOC_AI_RUNTIME_QUALIFIER:-live}
+      SOC_AI_INVOKE_TIMEOUT_SECONDS: ${SOC_AI_INVOKE_TIMEOUT_SECONDS:-300}
+      SOC_AI_MAX_ATTEMPTS: ${SOC_AI_MAX_ATTEMPTS:-2}
+      # Model prices per million tokens, for the cost estimate stored with each investigation.
+      # Empty: no estimate is stored. Take the values from the current Bedrock price list.
+      SOC_AI_PRICE_INPUT_PER_MTOK: ${SOC_AI_PRICE_INPUT_PER_MTOK:-}
+      SOC_AI_PRICE_OUTPUT_PER_MTOK: ${SOC_AI_PRICE_OUTPUT_PER_MTOK:-}
+      SOC_CLOUDWATCH_NAMESPACE: SOC/AI
+    volumes:
+      - /run/soc/creds/ai-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 0.5
+    cpu_shares: 256
+    mem_limit: 512m
     stop_grace_period: 30s
     healthcheck: *worker-health
 

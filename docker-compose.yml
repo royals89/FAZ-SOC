@@ -1,0 +1,128 @@
+# FAZ-SOC application stack (single shared host, POC).
+#
+# Services are added by the milestone that implements them:
+#   collector, kinesis-publisher ........ Milestone 2 (this file)
+#   backend ............................. Milestone 4
+#   detection-worker .................... Milestone 5
+#   ai-worker ........................... Milestone 6
+#   frontend, reverse-proxy ............. Milestone 7
+#   report-worker, health-worker ........ Milestone 8
+#
+# STATUS: NOT TESTED with `docker compose config/up` (no Docker daemon in the
+# authoring session). YAML syntax is checked.
+#
+# Required environment (from /etc/soc/host.env and /etc/soc/collector.env; no AWS keys, no secrets):
+#   SOC_IMAGE_REGISTRY, SOC_IMAGE_TAG, SOC_COLLECTOR_PORT, SOC_FAZ_SOURCES, SOC_KINESIS_STREAM, AWS_REGION
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: ["ALL"]
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m
+  logging:
+    driver: json-file
+    options:
+      max-size: "50m"
+      max-file: "5"
+  init: true
+
+services:
+  # --- Milestone 2 -----------------------------------------------------------------------------
+  collector:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/collector:${SOC_IMAGE_TAG}
+    command: ["soc_collector.receiver"]
+    user: "2001:2001"
+    group_add: ["2100"] # soc-spool: shared spool directory
+    environment:
+      SOC_COLLECTOR_PORT: ${SOC_COLLECTOR_PORT}
+      SOC_FAZ_SOURCES: ${SOC_FAZ_SOURCES}
+      SOC_FRAMING: ${SOC_FRAMING:-auto}
+      SOC_SPOOL_DIR: /spool
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_TLS_CERT: ${SOC_TLS_CERT:-}
+      SOC_TLS_KEY: ${SOC_TLS_KEY:-}
+      SOC_TLS_CLIENT_CA: ${SOC_TLS_CLIENT_CA:-}
+      SOC_ALLOW_PLAINTEXT: ${SOC_ALLOW_PLAINTEXT:-false}
+      SOC_SOCKET_RCVBUF: ${SOC_SOCKET_RCVBUF:-0}
+    ports:
+      # Listener for FortiAnalyzer. Reachability is restricted to the registered FAZ
+      # addresses by the security group AND re-checked by the receiver.
+      - "${SOC_COLLECTOR_PORT}:${SOC_COLLECTOR_PORT}/tcp"
+    volumes:
+      - spool:/spool
+      - /etc/soc/tls:/tls:ro
+    networks: [ingest]
+    # The receiver holds no AWS permissions and has no route to AWS APIs.
+    # Highest priority tier: reserved first, last to be killed under memory pressure.
+    cpus: 4.0
+    cpu_shares: 4096
+    mem_limit: 8g
+    mem_reservation: 2g
+    oom_score_adj: -500
+    stop_grace_period: 45s # receiver drains in-flight data to the spool on SIGTERM
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  kinesis-publisher:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/collector:${SOC_IMAGE_TAG}
+    command: ["soc_collector.publisher"]
+    user: "2002:2002"
+    group_add: ["2100"]
+    environment:
+      SOC_KINESIS_STREAM: ${SOC_KINESIS_STREAM}
+      AWS_REGION: ${AWS_REGION}
+      SOC_SPOOL_DIR: /spool
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Collector
+      SOC_PUBLISH_RATE_BYTES_PER_SEC: ${SOC_PUBLISH_RATE_BYTES_PER_SEC:-0}
+      SOC_SPOOL_RETAIN_PUBLISHED_BYTES: ${SOC_SPOOL_RETAIN_PUBLISHED_BYTES:-0}
+    volumes:
+      - spool:/spool
+      # Short-lived credentials for the collector-publisher role only (host credential broker).
+      - /run/soc/creds/kinesis-publisher:/run/creds:ro
+    networks: [aws-egress]
+    depends_on:
+      collector:
+        condition: service_started
+    cpus: 2.0
+    cpu_shares: 2048
+    mem_limit: 4g
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9102/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+networks:
+  ingest: {} # collector listener only
+  aws-egress: {} # services that call AWS APIs through VPC endpoints
+  app: # reverse-proxy <-> frontend/backend (Milestone 4/7)
+    internal: true
+  data: # workers/backend <-> data-store clients (Milestone 4+)
+    internal: true
+
+volumes:
+  spool:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/soc/spool
+  appdata:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /var/lib/soc/appdata

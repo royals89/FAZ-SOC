@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -28,3 +28,9 @@ tf-plan: ## Generate a plan file for review (read-only against AWS; needs backen
 
 discovery: ## Read-only AWS discovery (describe/list/get only)
 	AWS_REGION=ap-south-1 ./scripts/discovery/aws_readonly_discovery.sh
+
+collector-test: ## Collector unit, integration and failure tests (synthetic data, no AWS)
+	cd collector && python -m pytest -q tests
+
+collector-bench: ## Collector throughput benchmark (synthetic data, loopback, no AWS)
+	cd collector && python tests/perf/bench.py --seconds 10

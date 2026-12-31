@@ -25,11 +25,15 @@ locals {
       size_gb     = var.spool_volume_gb
       mount_point = "/var/lib/soc/spool"
       owner       = "soc-collector"
+      group       = "soc-spool"
+      mode        = "2770"
     }
     appdata = {
       size_gb     = var.appdata_volume_gb
       mount_point = "/var/lib/soc/appdata"
       owner       = "root"
+      group       = "root"
+      mode        = "0750"
     }
   }
 
@@ -162,6 +166,8 @@ module "host" {
       volume_id   = module.ebs.volume_ids[k]
       mount_point = v.mount_point
       owner       = v.owner
+      group       = v.group
+      mode        = v.mode
     } }
   })
 

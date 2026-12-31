@@ -16,9 +16,14 @@ for u in ${service_users}; do
   uid=$((uid + 1))
 done
 
+# Shared group for the collector spool (receiver writes, publisher reads/prunes).
+if ! getent group soc-spool >/dev/null; then groupadd --gid 2100 soc-spool; fi
+usermod -a -G soc-spool soc-collector
+usermod -a -G soc-spool soc-publisher
+
 # --- 2. Data volumes: locate by EBS volume ID, format only if blank, mount ----
 mount_volume() {
-  local vol_id="$1" mount_point="$2" owner="$3"
+  local vol_id="$1" mount_point="$2" owner="$3" group="$4" mode="$5"
   local dev
   dev="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$(echo "$vol_id" | tr -d '-')"
   for _ in $(seq 1 60); do
@@ -42,11 +47,11 @@ mount_volume() {
     echo "UUID=$uuid $mount_point ext4 defaults,noatime,nofail,x-systemd.device-timeout=300 0 2" >> /etc/fstab
   fi
   if ! mountpoint -q "$mount_point"; then mount "$mount_point"; fi
-  chown "$owner:$owner" "$mount_point"
-  chmod 0750 "$mount_point"
+  chown "$owner:$group" "$mount_point"
+  chmod "$mode" "$mount_point"
 }
 %{ for name, m in mounts ~}
-mount_volume "${m.volume_id}" "${m.mount_point}" "${m.owner}"
+mount_volume "${m.volume_id}" "${m.mount_point}" "${m.owner}" "${m.group}" "${m.mode}"
 %{ endfor ~}
 
 # --- 3. Docker Engine + Compose plugin (Docker's official apt repository) -----
@@ -75,7 +80,7 @@ systemctl enable docker
 systemctl restart docker
 
 # --- 4. Application directories -------------------------------------------------
-install -d -m 0750 -o root -g root /opt/soc /opt/soc/compose /etc/soc
+install -d -m 0750 -o root -g root /opt/soc /opt/soc/bin /etc/soc /etc/soc/tls
 cat > /etc/soc/host.env <<'ENV'
 SOC_ENVIRONMENT=${environment}
 AWS_REGION=${region}

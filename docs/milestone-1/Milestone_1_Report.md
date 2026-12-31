@@ -28,7 +28,7 @@ Scope note: the remaining modules from the brief (Kinesis, Firehose, S3, OpenSea
 | `infrastructure/terraform/bootstrap/` | Remote-state bucket and key |
 | `deployment/cloud-init/host-bootstrap.sh.tftpl` | Host bootstrap template |
 | `deployment/docker/daemon.json` | Docker daemon hardening and log rotation |
-| `deployment/compose/base.yml` | Compose baseline |
+| `deployment/compose/base.yml` (moved to `docker-compose.yml` in Milestone 2) | Compose baseline |
 | `Makefile` | `tf-fmt`, `tf-validate`, `tf-test`, `tf-plan`, `discovery` (no apply target) |
 
 ## 3. What the foundation would create (after approval)

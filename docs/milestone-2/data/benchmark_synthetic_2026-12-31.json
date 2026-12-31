@@ -1,0 +1,123 @@
+{
+  "event_bytes": 701,
+  "seconds_per_level": 10,
+  "cpu_count": 4,
+  "levels": [
+    {
+      "level": "1x baseline",
+      "target_mb_s": 0.69,
+      "sent_events": 10000,
+      "received_events": 10000,
+      "published_events": 10000,
+      "lost_events": 0,
+      "achieved_events_s": 989,
+      "achieved_mb_s": 0.69,
+      "x_baseline": 1.0,
+      "receiver_cpu_pct": 2.4,
+      "receiver_rss_mb": 27.1,
+      "publish_lag_s": 0.0,
+      "fsyncs": 10
+    },
+    {
+      "level": "5x",
+      "target_mb_s": 3.47,
+      "sent_events": 50000,
+      "received_events": 50000,
+      "published_events": 50000,
+      "lost_events": 0,
+      "achieved_events_s": 4952,
+      "achieved_mb_s": 3.47,
+      "x_baseline": 5.0,
+      "receiver_cpu_pct": 11.1,
+      "receiver_rss_mb": 27.5,
+      "publish_lag_s": 0.0,
+      "fsyncs": 50
+    },
+    {
+      "level": "10x burst",
+      "target_mb_s": 6.94,
+      "sent_events": 100000,
+      "received_events": 100000,
+      "published_events": 100000,
+      "lost_events": 0,
+      "achieved_events_s": 9904,
+      "achieved_mb_s": 6.94,
+      "x_baseline": 10.0,
+      "receiver_cpu_pct": 23.0,
+      "receiver_rss_mb": 27.4,
+      "publish_lag_s": 0.0,
+      "fsyncs": 101
+    },
+    {
+      "level": "maximum",
+      "target_mb_s": "max",
+      "sent_events": 496000,
+      "received_events": 496000,
+      "published_events": 496000,
+      "lost_events": 0,
+      "achieved_events_s": 46135,
+      "achieved_mb_s": 32.34,
+      "x_baseline": 46.6,
+      "receiver_cpu_pct": 91.1,
+      "receiver_rss_mb": 29.1,
+      "publish_lag_s": 0.0,
+      "fsyncs": 334
+    },
+    {
+      "level": "maximum, small events",
+      "target_mb_s": "max",
+      "sent_events": 622000,
+      "received_events": 622000,
+      "published_events": 622000,
+      "lost_events": 0,
+      "achieved_events_s": 55578,
+      "achieved_mb_s": 18.17,
+      "x_baseline": 26.2,
+      "receiver_cpu_pct": 95.1,
+      "receiver_rss_mb": 35.7,
+      "publish_lag_s": 0.05,
+      "fsyncs": 197,
+      "event_bytes": 327
+    },
+    {
+      "level": "maximum, large events",
+      "target_mb_s": "max",
+      "sent_events": 127500,
+      "received_events": 127500,
+      "published_events": 127500,
+      "lost_events": 0,
+      "achieved_events_s": 12438,
+      "achieved_mb_s": 99.52,
+      "x_baseline": 143.3,
+      "receiver_cpu_pct": 74.1,
+      "receiver_rss_mb": 30.5,
+      "publish_lag_s": 0.0,
+      "fsyncs": 975,
+      "event_bytes": 8001
+    }
+  ],
+  "crash_exposure": [
+    {
+      "rate_mb_s": 0.69,
+      "socket_rcvbuf": "os-default",
+      "sent_before_error": 3500,
+      "stored": 3000,
+      "not_stored": 500
+    },
+    {
+      "rate_mb_s": 0.69,
+      "socket_rcvbuf": 65536,
+      "sent_before_error": 3500,
+      "stored": 3000,
+      "not_stored": 500
+    },
+    {
+      "rate_mb_s": 6.94,
+      "socket_rcvbuf": "os-default",
+      "sent_before_error": 30500,
+      "stored": 30000,
+      "not_stored": 500
+    }
+  ],
+  "note": "synthetic traffic, loopback sender on the same host, publisher sink is in-memory (no Kinesis network)"
+}

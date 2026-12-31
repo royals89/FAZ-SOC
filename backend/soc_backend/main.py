@@ -1,0 +1,69 @@
+"""Application factory.
+
+    uvicorn --factory soc_backend.main:create_app --host 0.0.0.0 --port 8000
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, FastAPI
+
+from . import __version__, errors, logging_setup
+from .api import admin, auth, dashboard, events, incidents, inventory, records, system
+from .config import Settings
+from .db import make_engine, make_session_factory
+from .eventstore import NotConfiguredEventStore
+from .middleware import RateLimiter, RequestContextMiddleware
+from .security import sessions
+from .security.oidc import OidcClient
+
+DESCRIPTION = """
+FAZ-SOC backend API.
+
+**Authentication:** browser session cookie set by `/api/v1/auth/callback` after OIDC single sign-on.
+**CSRF:** every POST/PUT/PATCH/DELETE must send the `X-CSRF-Token` header with the value from `/api/v1/auth/me`.
+**Errors:** `{"error": {"code", "message", "correlation_id"}}`.
+**Not implemented yet:** event search (needs OpenSearch), AI investigation requests, report generation — these answer 503 with a specific code.
+"""
+
+
+def create_app(settings: Settings | None = None, *, engine=None, oidc_client: OidcClient | None = None,
+               event_store=None, limiter: RateLimiter | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    logging_setup.configure(settings.log_level)
+    engine = engine or make_engine(settings.database)
+    factory = make_session_factory(engine)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            with factory() as db, db.begin():
+                sessions.purge_expired(db)
+        except Exception:
+            logging.getLogger("soc.api").warning("startup session purge skipped (database not ready)", exc_info=True)
+        yield
+        engine.dispose()
+
+    docs = settings.docs_enabled
+    app = FastAPI(title="FAZ-SOC API", version=__version__, description=DESCRIPTION, lifespan=lifespan,
+                  docs_url="/api/docs" if docs else None, redoc_url=None,
+                  openapi_url="/api/openapi.json" if docs else None)
+    app.state.settings = settings
+    app.state.session_factory = factory
+    app.state.oidc = oidc_client if oidc_client is not None else (OidcClient(settings.oidc) if settings.oidc else None)
+    app.state.event_store = event_store or NotConfiguredEventStore()
+    app.state.stream_clients = 0
+    app.state.log = logging.getLogger("soc.api")
+
+    errors.install(app)
+    app.add_middleware(RequestContextMiddleware, settings=settings, limiter=limiter)
+
+    v1 = APIRouter(prefix="/api/v1")
+    for r in (auth.router, dashboard.router, events.router, incidents.router, records.detections, records.ai,
+              inventory.sites, inventory.firewalls, records.reports, records.audit_router, admin.router,
+              system.router):
+        v1.include_router(r)
+    app.include_router(v1)
+    return app

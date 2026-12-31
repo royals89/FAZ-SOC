@@ -10,7 +10,8 @@ Centralized SOC platform for FortiAnalyzer 7.6.9 logs on AWS (ap-south-1): durab
 | 1 — Foundation | Terraform modules and host/Docker baseline written and validated offline; **not planned against or applied to AWS**. See [report](docs/milestone-1/Milestone_1_Report.md) |
 | 2 — Collector | Receiver, durable spool, Kinesis publisher written; 78 tests pass with **synthetic** logs and a simulated Kinesis; **not built as an image, not deployed, not tested with a real FortiAnalyzer**. See [report](docs/milestone-2/Milestone_2_Report.md) |
 | 3 — Streaming and archive | Terraform for Kinesis, Firehose, S3 archive, Glue/Athena and optional VPC endpoints written and validated offline; archive verification tool tested against emulated services; **not planned against or applied to AWS**. OpenSearch not included. See [report](docs/milestone-3/Milestone_3_Report.md) |
-| 4–10 | NOT IMPLEMENTED |
+| 4 — Backend and database | API, PostgreSQL schema and migrations, single sign-on (OIDC), role-based access, audit trail written; 121 tests pass against a local PostgreSQL and a **fake** identity provider; RDS Terraform validated offline; **not deployed, no real identity provider tested**. Event search, AI and report generation answer "not available". See [report](docs/milestone-4/Milestone_4_Report.md) |
+| 5–10 | NOT IMPLEMENTED |
 
 No AWS resources have been created. No FortiAnalyzer has been touched. Nothing here is deployed.
 
@@ -18,16 +19,18 @@ No AWS resources have been created. No FortiAnalyzer has been touched. Nothing h
 
 | Path | Content | Milestone |
 |---|---|---|
-| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr`, `kinesis`, `firehose`, `s3`, `glue-athena`, `vpc-endpoints` | 1, 3 |
+| `infrastructure/terraform/modules/` | `network`, `kms`, `iam`, `ec2`, `ebs`, `ecr`, `kinesis`, `firehose`, `s3`, `glue-athena`, `vpc-endpoints`, `rds` | 1, 3, 4 |
 | `infrastructure/terraform/environments/prod/` | Root module, example tfvars/backend, offline tests | 1 |
 | `infrastructure/terraform/bootstrap/` | Remote-state bucket | 1 |
 | `deployment/` | Host bootstrap, Docker daemon config, credential broker | 1–2 |
-| `docker-compose.yml` | Application stack (collector services so far) | 2 |
+| `docker-compose.yml` | Application stack (collector, publisher, backend, migration job so far) | 2, 4 |
+| `backend/` | FastAPI backend and its tests | 4 |
+| `database/` | Alembic migrations and database role script | 4 |
 | `collector/` | Log collector and its tests | 2 |
 | `pipeline/` | Archive reader, end-to-end verification, synthetic test sender | 3 |
 | `scripts/discovery/` | Read-only AWS discovery | 0 |
-| `docs/` | Milestone documents | 0–3 |
-| `backend/`, `frontend/`, `ai-agent/`, `workers/`, `database/`, `detection-rules/`, `monitoring/`, `tests/` | Not created yet | 4–9 |
+| `docs/` | Milestone documents | 0–4 |
+| `frontend/`, `ai-agent/`, `workers/`, `detection-rules/`, `monitoring/`, `tests/` | Not created yet | 5–9 |
 
 ## Collector tests (offline, synthetic data)
 
@@ -43,6 +46,16 @@ make collector-bench
 
 ```bash
 make pipeline-test
+```
+
+## Backend tests (local PostgreSQL, fake identity provider)
+
+```bash
+eval "$(./scripts/dev/start-test-postgres.sh)"
+```
+
+```bash
+make backend-test
 ```
 
 ## Terraform checks (offline, no credentials)

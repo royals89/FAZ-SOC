@@ -36,3 +36,7 @@ ui_client_cidrs = ["<cidr>"]
 # ami_id            = "<ami-xxxxxxxx>"
 # spool_volume_gb   = 500
 # appdata_volume_gb = 100
+
+# Database (Milestone 4). Needs private subnets in at least two Availability Zones.
+# db_instance_class = "db.m7g.large"
+# db_multi_az       = true

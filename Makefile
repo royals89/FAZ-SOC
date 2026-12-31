@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -37,3 +37,12 @@ collector-bench: ## Collector throughput benchmark (synthetic data, loopback, no
 
 pipeline-test: ## Archive reader/verification tests and the offline end-to-end chain (moto + simulated Firehose)
 	cd pipeline && python -m pytest -q tests
+
+db-test-start: ## Start a throwaway local PostgreSQL for backend tests (prints SOC_TEST_DATABASE_URL)
+	./scripts/dev/start-test-postgres.sh
+
+backend-test: ## Backend API, authorization and schema tests (real PostgreSQL in SOC_TEST_DATABASE_URL, fake identity provider)
+	cd backend && python -m pytest -q tests
+
+db-check: ## Fail if the models and the migrations have drifted (needs SOC_DATABASE_URL at migration head)
+	cd database && alembic check

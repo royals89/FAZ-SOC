@@ -52,7 +52,7 @@ variables {
   owner                       = "soc-test"
   cost_center                 = "test"
   vpc_id                      = "vpc-0123456789abcdef0"
-  existing_private_subnet_ids = ["subnet-0123456789abcdef0"]
+  existing_private_subnet_ids = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
   faz_source_cidrs            = { faz-a = "10.10.1.10/32", faz-b = "10.10.2.10/32" }
   collector_port              = 6514
   ui_client_cidrs             = ["10.20.0.0/16"]

@@ -116,6 +116,19 @@ data "aws_iam_policy_document" "collector_publisher" {
   }
 }
 
+# Database logins use short-lived IAM tokens, one PostgreSQL role per function:
+#   soc_api       run-time application role (data access only, see database/roles.sql)
+#   soc_migrator  schema owner, used only while running migrations
+data "aws_iam_policy_document" "db_connect" {
+  for_each = { backend = "soc_api", db-migrator = "soc_migrator" }
+
+  statement {
+    sid       = "ConnectAsOneDatabaseUser"
+    actions   = ["rds-db:connect"]
+    resources = ["arn:${local.partition}:rds-db:${var.aws_region}:${local.account_id}:dbuser:${module.rds.resource_id}/${each.value}"]
+  }
+}
+
 module "iam" {
   source = "../../modules/iam"
 
@@ -127,6 +140,14 @@ module "iam" {
     collector-publisher = {
       description = "Kinesis publisher: PutRecords to the SOC event stream only"
       policy_json = data.aws_iam_policy_document.collector_publisher.json
+    }
+    backend = {
+      description = "Backend API: connect to PostgreSQL as soc_api only"
+      policy_json = data.aws_iam_policy_document.db_connect["backend"].json
+    }
+    db-migrator = {
+      description = "Schema migrations: connect to PostgreSQL as soc_migrator only"
+      policy_json = data.aws_iam_policy_document.db_connect["db-migrator"].json
     }
   }
 }
@@ -272,4 +293,21 @@ module "vpc_endpoints" {
   interface_services         = var.interface_endpoint_services
   private_dns_enabled        = var.endpoint_private_dns_enabled
   s3_gateway_route_table_ids = var.s3_gateway_route_table_ids
+}
+
+# --- Milestone 4: application database -------------------------------------------------------
+module "rds" {
+  source = "../../modules/rds"
+
+  name_prefix              = local.name_prefix
+  vpc_id                   = module.network.vpc_id
+  subnet_ids               = module.network.private_subnets[*].id
+  client_security_group_id = module.network.host_security_group_id
+  kms_key_arn              = module.kms.key_arns["rds"]
+
+  engine_version        = var.db_engine_version
+  instance_class        = var.db_instance_class
+  allocated_storage_gb  = var.db_allocated_storage_gb
+  multi_az              = var.db_multi_az
+  backup_retention_days = var.db_backup_retention_days
 }

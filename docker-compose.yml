@@ -2,7 +2,7 @@
 #
 # Services are added by the milestone that implements them:
 #   collector, kinesis-publisher ........ Milestone 2 (this file)
-#   backend ............................. Milestone 4
+#   backend, db-migrate ................. Milestone 4 (this file)
 #   detection-worker .................... Milestone 5
 #   ai-worker ........................... Milestone 6
 #   frontend, reverse-proxy ............. Milestone 7
@@ -13,6 +13,7 @@
 #
 # Required environment (from /etc/soc/host.env and /etc/soc/collector.env; no AWS keys, no secrets):
 #   SOC_IMAGE_REGISTRY, SOC_IMAGE_TAG, SOC_COLLECTOR_PORT, SOC_FAZ_SOURCES, SOC_KINESIS_STREAM, AWS_REGION
+#   backend: SOC_PUBLIC_BASE_URL, SOC_DB_HOST, SOC_OIDC_ISSUER, SOC_OIDC_CLIENT_ID (see docs/milestone-4/Backend_Configuration.md)
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -107,6 +108,68 @@ services:
       timeout: 5s
       retries: 4
       start_period: 20s
+
+  # --- Milestone 4 -----------------------------------------------------------------------------
+  backend:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/backend:${SOC_IMAGE_TAG}
+    user: "2004:2004" # soc-api
+    environment: &backend-env
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_PUBLIC_BASE_URL: ${SOC_PUBLIC_BASE_URL}
+      # Database: IAM token login as soc_api over verified TLS. No password is stored anywhere.
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_api
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      # Single sign-on. Values come from the identity provider owner; none are assumed here.
+      SOC_OIDC_ISSUER: ${SOC_OIDC_ISSUER}
+      SOC_OIDC_CLIENT_ID: ${SOC_OIDC_CLIENT_ID}
+      SOC_OIDC_REDIRECT_URI: ${SOC_PUBLIC_BASE_URL}/api/v1/auth/callback
+      SOC_OIDC_CLIENT_SECRET_FILE: ${SOC_OIDC_CLIENT_SECRET_FILE:-}
+      SOC_OIDC_GROUPS_CLAIM: ${SOC_OIDC_GROUPS_CLAIM:-groups}
+      SOC_OIDC_GROUP_ROLE_MAP: ${SOC_OIDC_GROUP_ROLE_MAP:-{}}
+      SOC_BOOTSTRAP_ADMIN_SUBJECTS: ${SOC_BOOTSTRAP_ADMIN_SUBJECTS:-}
+      SOC_TRUSTED_PROXY_HOPS: "1" # the reverse proxy on this host (Milestone 7)
+      SOC_API_DOCS_ENABLED: ${SOC_API_DOCS_ENABLED:-false}
+    volumes:
+      # Short-lived credentials for the backend role only (rds-db:connect as soc_api).
+      - /run/soc/creds/backend:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro # Amazon RDS certificate bundle
+      - /etc/soc/secrets/backend:/run/secrets:ro # OIDC client secret file, if the client is confidential
+    # No published port: only the reverse proxy reaches the API, over the internal "app" network.
+    # "aws-egress" gives the route to the database and to the identity provider.
+    networks: [app, aws-egress]
+    cpus: 2.0
+    cpu_shares: 1024
+    mem_limit: 2g
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  # One-shot schema migration:  docker compose --profile migrate run --rm db-migrate
+  db-migrate:
+    <<: *hardened
+    profiles: ["migrate"]
+    restart: "no"
+    image: ${SOC_IMAGE_REGISTRY}/backend:${SOC_IMAGE_TAG}
+    user: "2004:2004"
+    working_dir: /app/database
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *backend-env
+      SOC_DB_USER: soc_migrator # schema owner; used only by this job
+    volumes:
+      - /run/soc/creds/db-migrator:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
 
 networks:
   ingest: {} # collector listener only

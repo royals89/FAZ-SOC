@@ -225,3 +225,35 @@ variable "s3_gateway_route_table_ids" {
   type        = list(string)
   default     = []
 }
+
+# --- Milestone 4: application database ---------------------------------------
+variable "db_engine_version" {
+  description = "PostgreSQL version for RDS. UNVERIFIED for the region until checked with describe-db-engine-versions."
+  type        = string
+  default     = "17"
+}
+
+variable "db_instance_class" {
+  type    = string
+  default = "db.m7g.large"
+}
+
+variable "db_allocated_storage_gb" {
+  type    = number
+  default = 100
+}
+
+variable "db_multi_az" {
+  description = "Multi-AZ standby. Roughly doubles the instance cost; turn off only for a proof of concept."
+  type        = bool
+  default     = true
+}
+
+variable "db_backup_retention_days" {
+  type    = number
+  default = 14
+  validation {
+    condition     = var.db_backup_retention_days >= 7 && var.db_backup_retention_days <= 35
+    error_message = "db_backup_retention_days must be between 7 and 35."
+  }
+}

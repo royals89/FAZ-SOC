@@ -1,0 +1,108 @@
+"""/api/v1/health and /api/v1/stream."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import select, text
+from starlette.concurrency import run_in_threadpool
+
+from ..deps import Principal, require
+from ..errors import ApiError
+from ..models import Incident
+from ..security import sessions
+
+router = APIRouter(tags=["system"])
+EXPECTED_SCHEMA_REVISION = "0001"
+
+
+def _db_status(request: Request) -> dict:
+    started = time.perf_counter()
+    try:
+        with request.app.state.session_factory() as db:
+            rev = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
+        return {"ok": rev == EXPECTED_SCHEMA_REVISION, "schema_revision": rev,
+                "expected_schema_revision": EXPECTED_SCHEMA_REVISION,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 1)}
+    except Exception as e:  # reported as unhealthy; details stay in the log
+        request.app.state.log.error("health check: database unavailable: %s", e)
+        return {"ok": False, "schema_revision": None, "expected_schema_revision": EXPECTED_SCHEMA_REVISION,
+                "latency_ms": None}
+
+
+@router.get("/health", summary="Liveness and database reachability (no authentication, no details)")
+def health(request: Request):
+    ok = _db_status(request)["ok"]
+    return JSONResponse({"status": "ok" if ok else "unavailable"}, status_code=200 if ok else 503)
+
+
+@router.get("/health/details", summary="Component status")
+def health_details(request: Request, p: Principal = Depends(require("dashboard.read"))):
+    app_state = request.app.state
+    ev_ok, ev_detail = app_state.event_store.healthy()
+    return {
+        "version": request.app.version,
+        "database": _db_status(request),
+        "identity_provider": {"configured": app_state.oidc is not None},
+        "event_store": {"ok": ev_ok, "detail": ev_detail},
+        "ai_investigation": {"ok": False, "detail": "not implemented"},
+        "report_worker": {"ok": False, "detail": "not implemented"},
+        "stream_clients": app_state.stream_clients,
+    }
+
+
+def _poll(factory, after: datetime, limit: int = 200) -> list[dict]:
+    with factory() as db:
+        rows = db.execute(select(Incident.id, Incident.reference, Incident.status, Incident.severity, Incident.title,
+                                 Incident.version, Incident.updated_at)
+                          .where(Incident.updated_at > after).order_by(Incident.updated_at).limit(limit)).all()
+    return [{"id": str(r.id), "reference": r.reference, "status": r.status, "severity": r.severity, "title": r.title,
+             "version": r.version, "updated_at": r.updated_at.isoformat()} for r in rows]
+
+
+@router.get("/stream", summary="Server-sent events: incident created/updated notifications",
+            response_class=StreamingResponse)
+async def stream(request: Request, last_event_id: str | None = Header(None, max_length=64),
+                 p: Principal = Depends(require("incident.read"))):
+    app_state = request.app.state
+    settings = app_state.settings
+    if app_state.stream_clients >= settings.max_stream_clients:
+        raise ApiError(503, "stream_capacity", "Too many live connections", headers={"Retry-After": "30"})
+    cursor = sessions.now()
+    if last_event_id:
+        try:
+            resume = datetime.fromisoformat(last_event_id)
+            # Resume after a reconnect, but never replay more than an hour.
+            cursor = max(resume, cursor - timedelta(hours=1))
+        except ValueError:
+            pass
+    session_end = p.session.absolute_expires_at
+    factory = app_state.session_factory
+
+    async def gen():
+        nonlocal cursor
+        app_state.stream_clients += 1
+        try:
+            yield "retry: 5000\n\n"
+            last_beat = time.monotonic()
+            while not await request.is_disconnected():
+                if sessions.now() >= session_end:
+                    yield "event: session_expired\ndata: {}\n\n"
+                    return
+                for item in await run_in_threadpool(_poll, factory, cursor):
+                    cursor = datetime.fromisoformat(item["updated_at"])
+                    yield f"id: {item['updated_at']}\nevent: incident\ndata: {json.dumps(item)}\n\n"
+                if time.monotonic() - last_beat >= 15:
+                    yield ": keep-alive\n\n"
+                    last_beat = time.monotonic()
+                await asyncio.sleep(settings.stream_poll_seconds)
+        finally:
+            app_state.stream_clients -= 1
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

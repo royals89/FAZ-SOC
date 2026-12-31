@@ -72,3 +72,19 @@ output "interface_endpoint_dns" {
   description = "Use as SOC_KINESIS_ENDPOINT_URL (https://<name>) for the publisher when private DNS is off."
   value       = module.vpc_endpoints.interface_endpoint_dns
 }
+
+# --- Milestone 4 ---------------------------------------------------------------
+output "database_address" {
+  description = "SOC_DB_HOST for the backend."
+  value       = module.rds.address
+
+  precondition {
+    condition     = length(module.network.private_subnets) >= 2
+    error_message = "The database needs at least two private subnets (in different Availability Zones)."
+  }
+}
+
+output "database_master_secret_arn" {
+  description = "Break-glass master credentials (Secrets Manager, managed by RDS). Needed once to create the database roles."
+  value       = module.rds.master_user_secret_arn
+}

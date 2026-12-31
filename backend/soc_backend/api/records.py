@@ -1,0 +1,381 @@
+"""Read APIs over records produced by later milestones' workers:
+/api/v1/detections, /api/v1/ai/investigations, /api/v1/reports, /api/v1/audit.
+
+The detection engine (Milestone 5), AI worker (Milestone 6) and report worker
+(Milestone 8) do not exist yet. Endpoints that would start their work answer
+503 with a specific code instead of creating records nothing will process.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .. import audit
+from ..deps import Principal, actor_for, DB, require
+from ..errors import ApiError, not_found
+from ..models import (AiEvidenceReference, AiInvestigation, AiToolCall, AuditEvent, DetectionResult, DetectionRule,
+                      DetectionRuleVersion, Report, ReportSchedule)
+from ..pagination import Page, PageParams, paginate
+from ..schemas import In, Out, Str255
+from .inventory import apply_changes, conflict
+
+detections = APIRouter(prefix="/detections", tags=["detections"])
+ai = APIRouter(prefix="/ai/investigations", tags=["ai"])
+reports = APIRouter(prefix="/reports", tags=["reports"])
+audit_router = APIRouter(prefix="/audit", tags=["audit"])
+
+
+# --- Detections -------------------------------------------------------------------------
+class RuleOut(Out):
+    id: uuid.UUID
+    rule_key: str
+    name: str
+    category: str
+    severity: str
+    enabled: bool
+    updated_at: datetime
+
+
+class RuleVersionOut(Out):
+    id: uuid.UUID
+    version: int
+    definition: dict
+    definition_sha256: str
+    created_at: datetime
+
+
+class RuleDetail(RuleOut):
+    versions: list[RuleVersionOut]
+
+
+class RuleUpdate(In):
+    enabled: bool
+
+
+class ResultOut(Out):
+    id: uuid.UUID
+    rule_version_id: uuid.UUID
+    incident_id: uuid.UUID | None
+    dedup_key: str
+    devid: str | None
+    matched_at: datetime
+    event_count: int
+    details: dict | None
+
+
+@detections.get("/rules", response_model=Page[RuleOut], summary="List detection rules")
+def list_rules(category: str | None = Query(None, max_length=64), enabled: bool | None = None,
+               page: PageParams = Depends(), p: Principal = Depends(require("detection.read")),
+               db: Session = DB):
+    stmt = select(DetectionRule)
+    if category:
+        stmt = stmt.where(DetectionRule.category == category)
+    if enabled is not None:
+        stmt = stmt.where(DetectionRule.enabled == enabled)
+    rows, total = paginate(db, stmt.order_by(DetectionRule.rule_key), page)
+    return Page(items=rows, total=total, limit=page.limit, offset=page.offset)
+
+
+@detections.get("/rules/{rule_id}", response_model=RuleDetail, summary="Get a rule with its versions")
+def get_rule(rule_id: uuid.UUID, p: Principal = Depends(require("detection.read")), db: Session = DB):
+    rule = db.get(DetectionRule, rule_id)
+    if rule is None:
+        raise not_found("rule")
+    out = RuleDetail(**RuleOut.model_validate(rule).model_dump(), versions=[])
+    out.versions = [RuleVersionOut.model_validate(v) for v in sorted(rule.versions, key=lambda v: -v.version)]
+    return out
+
+
+@detections.patch("/rules/{rule_id}", response_model=RuleOut, summary="Enable or disable a rule")
+def update_rule(rule_id: uuid.UUID, body: RuleUpdate, request: Request,
+                p: Principal = Depends(require("detection.manage")), db: Session = DB):
+    rule = db.get(DetectionRule, rule_id, with_for_update=True)
+    if rule is None:
+        raise not_found("rule")
+    if rule.enabled != body.enabled:
+        rule.enabled = body.enabled
+        audit.record(db, actor_for(request, p), "detection.rule.enable" if body.enabled else "detection.rule.disable",
+                     resource_type="detection_rule", resource_id=rule.id, details={"rule_key": rule.rule_key})
+        db.flush()
+        db.refresh(rule)
+    return rule
+
+
+@detections.get("/results", response_model=Page[ResultOut], summary="List detection results")
+def list_results(incident_id: uuid.UUID | None = None, devid: str | None = Query(None, max_length=64),
+                 matched_from: datetime | None = None, matched_to: datetime | None = None,
+                 page: PageParams = Depends(), p: Principal = Depends(require("detection.read")),
+                 db: Session = DB):
+    stmt = select(DetectionResult)
+    if incident_id:
+        stmt = stmt.where(DetectionResult.incident_id == incident_id)
+    if devid:
+        stmt = stmt.where(DetectionResult.devid == devid)
+    if matched_from:
+        stmt = stmt.where(DetectionResult.matched_at >= matched_from)
+    if matched_to:
+        stmt = stmt.where(DetectionResult.matched_at < matched_to)
+    rows, total = paginate(db, stmt.order_by(DetectionResult.matched_at.desc(), DetectionResult.id), page)
+    return Page(items=rows, total=total, limit=page.limit, offset=page.offset)
+
+
+# --- AI investigations --------------------------------------------------------------------
+class InvestigationOut(Out):
+    id: uuid.UUID
+    incident_id: uuid.UUID
+    status: str
+    model_id: str | None
+    summary: str | None
+    error: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+
+
+class EvidenceOut(Out):
+    event_id: str
+    claim: str
+    validated: bool
+
+
+class ToolCallOut(Out):
+    sequence: int
+    tool_name: str
+    arguments: dict
+    result_summary: str | None
+    status: str
+    duration_ms: int | None
+
+
+class InvestigationDetail(InvestigationOut):
+    output: dict | None
+    input_tokens: int | None
+    output_tokens: int | None
+    evidence: list[EvidenceOut]
+    tool_calls: list[ToolCallOut]
+
+
+class InvestigationRequest(In):
+    incident_id: uuid.UUID
+
+
+@ai.get("", response_model=Page[InvestigationOut], summary="List AI investigations")
+def list_investigations(incident_id: uuid.UUID | None = None, page: PageParams = Depends(),
+                        p: Principal = Depends(require("ai.read")), db: Session = DB):
+    stmt = select(AiInvestigation)
+    if incident_id:
+        stmt = stmt.where(AiInvestigation.incident_id == incident_id)
+    rows, total = paginate(db, stmt.order_by(AiInvestigation.created_at.desc(), AiInvestigation.id), page)
+    return Page(items=rows, total=total, limit=page.limit, offset=page.offset)
+
+
+@ai.get("/{investigation_id}", response_model=InvestigationDetail, summary="Get one investigation with evidence")
+def get_investigation(investigation_id: uuid.UUID, p: Principal = Depends(require("ai.read")),
+                      db: Session = DB):
+    inv = db.get(AiInvestigation, investigation_id)
+    if inv is None:
+        raise not_found("investigation")
+    ev = db.scalars(select(AiEvidenceReference).where(AiEvidenceReference.investigation_id == inv.id)
+                    .order_by(AiEvidenceReference.created_at, AiEvidenceReference.id)).all()
+    calls = db.scalars(select(AiToolCall).where(AiToolCall.investigation_id == inv.id)
+                       .order_by(AiToolCall.sequence)).all()
+    return InvestigationDetail(**InvestigationOut.model_validate(inv).model_dump(), output=inv.output,
+                               input_tokens=inv.input_tokens, output_tokens=inv.output_tokens,
+                               evidence=[EvidenceOut.model_validate(e) for e in ev],
+                               tool_calls=[ToolCallOut.model_validate(c) for c in calls])
+
+
+@ai.post("", status_code=202, summary="Request an AI investigation (not available until the AI worker exists)")
+def request_investigation(body: InvestigationRequest, p: Principal = Depends(require("ai.request"))):
+    raise ApiError(503, "ai_not_configured", "AI investigation is not implemented yet")
+
+
+# --- Reports ----------------------------------------------------------------------------------
+_CRON_FIELD = re.compile(r"^(\*|[0-9]{1,2}(-[0-9]{1,2})?)(/[0-9]{1,2})?(,(\*|[0-9]{1,2}(-[0-9]{1,2})?)(/[0-9]{1,2})?)*$")
+
+
+class ReportOut(Out):
+    id: uuid.UUID
+    report_type: str
+    format: str
+    status: str
+    parameters: dict
+    schedule_id: uuid.UUID | None
+    error: str | None
+    completed_at: datetime | None
+    created_at: datetime
+
+
+class ScheduleOut(Out):
+    id: uuid.UUID
+    name: str
+    report_type: str
+    format: str
+    cron_expression: str
+    timezone: str
+    parameters: dict
+    enabled: bool
+    updated_at: datetime
+
+
+def _cron(v: str | None) -> str | None:
+    if v is None:
+        return v
+    fields = v.split()
+    if len(fields) != 5 or not all(_CRON_FIELD.match(f) for f in fields):
+        raise ValueError("cron_expression must have five numeric fields (minute hour day month weekday)")
+    return " ".join(fields)
+
+
+class ScheduleCreate(In):
+    name: Str255 = Field(max_length=128)
+    report_type: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    format: str = Field(pattern=r"^(pdf|csv|xlsx)$")
+    cron_expression: str = Field(max_length=64)
+    timezone: str = Field("UTC", max_length=64, pattern=r"^[A-Za-z0-9_+/-]+$")
+    parameters: dict = {}
+    enabled: bool = True
+
+    _c = field_validator("cron_expression")(_cron)
+
+
+class ScheduleUpdate(In):
+    cron_expression: str | None = Field(None, max_length=64)
+    timezone: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_+/-]+$")
+    parameters: dict | None = None
+    enabled: bool | None = None
+
+    _c = field_validator("cron_expression")(_cron)
+
+
+class ReportRequest(In):
+    report_type: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    format: str = Field(pattern=r"^(pdf|csv|xlsx)$")
+    parameters: dict = {}
+
+
+@reports.get("", response_model=Page[ReportOut], summary="List reports")
+def list_reports(page: PageParams = Depends(), p: Principal = Depends(require("report.read")),
+                 db: Session = DB):
+    rows, total = paginate(db, select(Report).order_by(Report.created_at.desc(), Report.id), page)
+    return Page(items=rows, total=total, limit=page.limit, offset=page.offset)
+
+
+@reports.post("", status_code=202, summary="Request a report (not available until the report worker exists)")
+def request_report(body: ReportRequest, p: Principal = Depends(require("report.manage"))):
+    raise ApiError(503, "report_worker_not_configured", "Report generation is not implemented yet")
+
+
+@reports.get("/schedules", response_model=list[ScheduleOut], summary="List report schedules")
+def list_schedules(p: Principal = Depends(require("report.read")), db: Session = DB):
+    return db.scalars(select(ReportSchedule).order_by(ReportSchedule.name)).all()
+
+
+@reports.post("/schedules", response_model=ScheduleOut, status_code=201,
+              summary="Create a report schedule (stored only; nothing runs schedules until the report worker exists)")
+def create_schedule(body: ScheduleCreate, request: Request, p: Principal = Depends(require("report.manage")),
+                    db: Session = DB):
+    s = ReportSchedule(**body.model_dump(), created_by=p.user.id)
+    db.add(s)
+    try:
+        db.flush()
+    except IntegrityError as e:
+        raise conflict(db, "schedule name") from e
+    audit.record(db, actor_for(request, p), "report.schedule.create", resource_type="report_schedule",
+                 resource_id=s.id, details={"name": s.name})
+    db.refresh(s)
+    return s
+
+
+@reports.patch("/schedules/{schedule_id}", response_model=ScheduleOut, summary="Update a report schedule")
+def update_schedule(schedule_id: uuid.UUID, body: ScheduleUpdate, request: Request,
+                    p: Principal = Depends(require("report.manage")), db: Session = DB):
+    s = db.get(ReportSchedule, schedule_id, with_for_update=True)
+    if s is None:
+        raise not_found("schedule")
+    changes = apply_changes(s, body)
+    if changes:
+        audit.record(db, actor_for(request, p), "report.schedule.update", resource_type="report_schedule",
+                     resource_id=s.id, details={"changed": sorted(changes)})
+        db.flush()
+        db.refresh(s)
+    return s
+
+
+@reports.delete("/schedules/{schedule_id}", status_code=204, summary="Delete a report schedule")
+def delete_schedule(schedule_id: uuid.UUID, request: Request, p: Principal = Depends(require("report.manage")),
+                    db: Session = DB):
+    s = db.get(ReportSchedule, schedule_id, with_for_update=True)
+    if s is None:
+        raise not_found("schedule")
+    audit.record(db, actor_for(request, p), "report.schedule.delete", resource_type="report_schedule",
+                 resource_id=s.id, details={"name": s.name})
+    db.delete(s)
+
+
+@reports.get("/{report_id}", response_model=ReportOut, summary="Get one report record")
+def get_report(report_id: uuid.UUID, p: Principal = Depends(require("report.read")), db: Session = DB):
+    r = db.get(Report, report_id)
+    if r is None:
+        raise not_found("report")
+    return r
+
+
+# --- Audit trail ----------------------------------------------------------------------------------
+class AuditOut(Out):
+    id: int
+    occurred_at: datetime
+    actor_user_id: uuid.UUID | None
+    actor_label: str
+    action: str
+    resource_type: str | None
+    resource_id: str | None
+    outcome: str
+    ip: Any
+    correlation_id: str | None
+    details: dict | None
+
+    @field_validator("ip", mode="before")
+    @classmethod
+    def _ip(cls, v):
+        return None if v is None else str(v)
+
+
+class AuditPage(Out):
+    items: list[AuditOut]
+    next_before_id: int | None
+
+
+@audit_router.get("/events", response_model=AuditPage, summary="Read the audit trail (newest first)")
+def list_audit(action: str | None = Query(None, max_length=64, pattern=r"^[a-z_.]+$"),
+               actor_user_id: uuid.UUID | None = None,
+               resource_type: str | None = Query(None, max_length=64, pattern=r"^[a-z_]+$"),
+               resource_id: str | None = Query(None, max_length=64),
+               outcome: str | None = Query(None, pattern=r"^(success|denied|failure)$"),
+               occurred_from: datetime | None = None, occurred_to: datetime | None = None,
+               before_id: int | None = Query(None, ge=1, description="Return entries older than this ID"),
+               limit: int = Query(100, ge=1, le=500),
+               p: Principal = Depends(require("audit.read")), db: Session = DB):
+    stmt = select(AuditEvent)
+    filters = [
+        (action, lambda v: AuditEvent.action == v), (actor_user_id, lambda v: AuditEvent.actor_user_id == v),
+        (resource_type, lambda v: AuditEvent.resource_type == v), (resource_id, lambda v: AuditEvent.resource_id == v),
+        (outcome, lambda v: AuditEvent.outcome == v), (occurred_from, lambda v: AuditEvent.occurred_at >= v),
+        (occurred_to, lambda v: AuditEvent.occurred_at < v), (before_id, lambda v: AuditEvent.id < v),
+    ]
+    for value, cond in filters:
+        if value is not None:
+            stmt = stmt.where(cond(value))
+    rows = db.scalars(stmt.order_by(AuditEvent.id.desc()).limit(limit + 1)).all()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return AuditPage(items=[AuditOut.model_validate(r) for r in rows], next_before_id=rows[-1].id if more else None)

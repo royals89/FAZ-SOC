@@ -88,3 +88,17 @@ output "database_master_secret_arn" {
   description = "Break-glass master credentials (Secrets Manager, managed by RDS). Needed once to create the database roles."
   value       = module.rds.master_user_secret_arn
 }
+
+output "opensearch_endpoint" {
+  description = "Set SOC_OPENSEARCH_ENDPOINT to https://<this value>."
+  value       = module.opensearch.endpoint
+}
+
+output "opensearch_zone_count" {
+  value = module.opensearch.zone_count
+}
+
+output "alert_topic_arns" {
+  description = "SOC_ALERT_TOPIC_ARN (alerts) and SOC_ALERT_ESCALATION_TOPIC_ARN (escalation)."
+  value       = module.sns.topic_arns
+}

@@ -1,0 +1,52 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: ips.high_severity_signature
+name: High-severity IPS detection
+description: The firewall IPS reported a signature or anomaly of high or critical severity.
+category: ips
+severity: high
+confidence: high
+type: single
+match:
+  all:
+  - field: message_id
+    op: in
+    value:
+    - 16384
+    - 18432
+  - field: threat.severity
+    op: in
+    value:
+    - high
+    - critical
+group_by:
+- device_id
+- threat.attack
+- src_ip
+window_seconds: 600
+suppress_seconds: 600
+enabled: true
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: UNVERIFIED against real FortiAnalyzer 7.6.9 output. Keys on FortiOS message IDs from the FortiOS 7.6.4 Log Reference. Severity values
+  'high' and 'critical' must be confirmed.
+tests:
+- name: one high-severity signature
+  events:
+  - at: 0
+    raw: logid="0419016384" type="utm" subtype="ips" devid="FGTESTSN00000002" severity="high" srcip=203.0.113.77 dstip=10.1.1.20 attack="Test.Signature.Name"
+      attackid=12345 action="dropped"
+  expect_detections: 1
+- name: repeats inside 10 minutes are one detection
+  events:
+  - at: 0
+    every: 30
+    count: 10
+    raw: logid="0419016384" type="utm" subtype="ips" devid="FGTESTSN00000002" severity="critical" srcip=203.0.113.77 dstip=10.1.1.20 attack="Test.Signature.Name"
+  expect_detections: 1
+- name: low severity is ignored
+  events:
+  - at: 0
+    raw: logid="0419016384" type="utm" subtype="ips" devid="FGTESTSN00000002" severity="low" srcip=203.0.113.77 attack="Test.Signature.Name"
+  expect_detections: 0

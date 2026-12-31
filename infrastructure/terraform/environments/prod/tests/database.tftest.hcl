@@ -163,8 +163,8 @@ run "database_roles_have_separate_iam_roles" {
   command = plan
 
   assert {
-    condition     = toset(keys(module.iam.function_role_arns)) == toset(["collector-publisher", "backend", "db-migrator"])
-    error_message = "Expected one function role each for the publisher, the backend and migrations."
+    condition     = toset(keys(module.iam.function_role_arns)) == toset(["collector-publisher", "backend", "db-migrator", "detection-worker", "opensearch-indexer", "opensearch-admin"])
+    error_message = "Unexpected set of function roles: every new role needs a deliberate change here."
   }
 }
 

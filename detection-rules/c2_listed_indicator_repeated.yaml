@@ -1,0 +1,48 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: c2.listed_indicator_repeated
+name: Repeated contact with a listed command-and-control address
+description: An internal host contacted an address on the command-and-control indicator list (detection-rules/lists/c2_indicators.txt) three or
+  more times in an hour.
+category: command_and_control
+severity: critical
+confidence: medium
+type: threshold
+match:
+  all:
+  - field: event_type
+    op: eq
+    value: traffic
+  - field: src_ip
+    op: cidr
+    value: private
+  - field: dst_ip
+    op: in_list
+    value: c2_indicators
+group_by:
+- src_ip
+- dst_ip
+threshold: 3
+window_seconds: 3600
+suppress_seconds: 3600
+enabled: false
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: 'DISABLED: there is no indicator feed. Traffic logs alone are not sufficient evidence of command and control; enable only with an
+  approved indicator source.'
+tests:
+- name: 3 contacts with a listed address
+  events:
+  - at: 0
+    every: 600
+    count: 3
+    raw: type="traffic" subtype="forward" logid="0000000013" devid="FGTESTSN00000001" srcip=10.1.1.10 dstip=192.0.2.66 dstport=443 action="accept"
+  expect_detections: 1
+- name: 2 contacts
+  events:
+  - at: 0
+    every: 600
+    count: 2
+    raw: type="traffic" subtype="forward" logid="0000000013" devid="FGTESTSN00000001" srcip=10.1.1.10 dstip=192.0.2.66 dstport=443 action="accept"
+  expect_detections: 0

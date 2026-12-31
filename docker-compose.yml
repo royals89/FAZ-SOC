@@ -3,7 +3,7 @@
 # Services are added by the milestone that implements them:
 #   collector, kinesis-publisher ........ Milestone 2 (this file)
 #   backend, db-migrate ................. Milestone 4 (this file)
-#   detection-worker .................... Milestone 5
+#   detection-worker, opensearch-indexer, opensearch-setup ... Milestone 5 (this file)
 #   ai-worker ........................... Milestone 6
 #   frontend, reverse-proxy ............. Milestone 7
 #   report-worker, health-worker ........ Milestone 8
@@ -14,6 +14,7 @@
 # Required environment (from /etc/soc/host.env and /etc/soc/collector.env; no AWS keys, no secrets):
 #   SOC_IMAGE_REGISTRY, SOC_IMAGE_TAG, SOC_COLLECTOR_PORT, SOC_FAZ_SOURCES, SOC_KINESIS_STREAM, AWS_REGION
 #   backend: SOC_PUBLIC_BASE_URL, SOC_DB_HOST, SOC_OIDC_ISSUER, SOC_OIDC_CLIENT_ID (see docs/milestone-4/Backend_Configuration.md)
+#   workers: SOC_OPENSEARCH_ENDPOINT, SOC_ALERT_TOPIC_ARN (see docs/milestone-5/Detection_Operations.md)
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -135,6 +136,8 @@ services:
       SOC_BOOTSTRAP_ADMIN_SUBJECTS: ${SOC_BOOTSTRAP_ADMIN_SUBJECTS:-}
       SOC_TRUSTED_PROXY_HOPS: "1" # the reverse proxy on this host (Milestone 7)
       SOC_API_DOCS_ENABLED: ${SOC_API_DOCS_ENABLED:-false}
+      # Event search. Empty: the API answers 503 event_store_not_configured instead of empty results.
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
     volumes:
       # Short-lived credentials for the backend role only (rds-db:connect as soc_api).
       - /run/soc/creds/backend:/run/creds:ro
@@ -169,6 +172,93 @@ services:
     volumes:
       - /run/soc/creds/db-migrator:/run/creds:ro
       - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+
+  # --- Milestone 5 -----------------------------------------------------------------------------
+  # Deterministic detection: stream -> rules -> incidents -> alerts. No AI, no OpenSearch dependency.
+  detection-worker:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.detection.worker"]
+    user: "2003:2003" # soc-detect
+    environment: &worker-env
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_KINESIS_STREAM: ${SOC_KINESIS_STREAM}
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_worker
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      # observe: record detections only. enforce: also create incidents and alerts. Start with observe.
+      SOC_DETECTION_MODE: ${SOC_DETECTION_MODE:-observe}
+      SOC_PUBLIC_BASE_URL: ${SOC_PUBLIC_BASE_URL}
+      # Empty topic: alerts are recorded as "suppressed" and nothing is sent.
+      SOC_ALERT_TOPIC_ARN: ${SOC_ALERT_TOPIC_ARN:-}
+      SOC_ALERT_ESCALATION_TOPIC_ARN: ${SOC_ALERT_ESCALATION_TOPIC_ARN:-}
+      SOC_ALERT_MIN_SEVERITY: ${SOC_ALERT_MIN_SEVERITY:-high}
+      SOC_ALERT_MAX_PER_10MIN: ${SOC_ALERT_MAX_PER_10MIN:-30}
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Detection
+    volumes:
+      - /run/soc/creds/detection-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 4.0
+    cpu_shares: 2048
+    mem_limit: 8g
+    stop_grace_period: 30s
+    healthcheck: &worker-health
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('SOC_HEALTH_PORT', '9103') + '/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+
+  # Search copy of the stream (7 days). Independent of detection: if this stops, detection continues.
+  opensearch-indexer:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.indexer.worker"]
+    user: "2010:2010" # soc-indexer
+    environment:
+      <<: *worker-env
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      SOC_INDEX_STORE_RAW: ${SOC_INDEX_STORE_RAW:-true}
+      SOC_HEALTH_PORT: "9104"
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Indexer
+    volumes:
+      - /run/soc/creds/opensearch-indexer:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 2.0
+    cpu_shares: 1024
+    mem_limit: 4g
+    stop_grace_period: 30s
+    healthcheck: *worker-health
+
+  # One-shot OpenSearch set-up (index template, 7-day retention, access roles):
+  #   docker compose --profile setup run --rm opensearch-setup --security
+  opensearch-setup:
+    <<: *hardened
+    profiles: ["setup"]
+    restart: "no"
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    entrypoint: ["python", "-m", "soc_workers.indexer.setup"]
+    command: []
+    user: "2010:2010"
+    environment:
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      SOC_INDEX_SHARDS: ${SOC_INDEX_SHARDS:-3}
+      SOC_INDEX_REPLICAS: ${SOC_INDEX_REPLICAS:-1}
+      SOC_EVENT_RETENTION_DAYS: "7"
+      SOC_INDEXER_ROLE_ARN: ${SOC_INDEXER_ROLE_ARN:-}
+      SOC_READER_ROLE_ARN: ${SOC_READER_ROLE_ARN:-}
+    volumes:
+      - /run/soc/creds/opensearch-admin:/run/creds:ro
     networks: [aws-egress]
 
 networks:

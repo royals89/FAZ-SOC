@@ -31,7 +31,7 @@ class SummaryOut(BaseModel):
     firewalls_active: int
     firewalls_seen_24h: int
     fortianalyzers_active: int
-    event_metrics: None = None
+    event_metrics: dict | None = None
     event_metrics_status: str
 
 
@@ -73,6 +73,7 @@ def summary(request: Request, p: Principal = Depends(require("dashboard.read")),
             Firewall.last_seen_at >= now - timedelta(hours=24))),
         fortianalyzers_active=count(select(func.count()).select_from(FortiAnalyzerInstance).where(
             FortiAnalyzerInstance.is_active)),
+        event_metrics=request.app.state.event_store.metrics(now) if ok else None,
         event_metrics_status="available" if ok else f"unavailable: {detail}")
 
 

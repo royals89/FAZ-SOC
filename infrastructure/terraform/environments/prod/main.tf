@@ -17,7 +17,7 @@ locals {
   # One unprivileged Linux user per container workload (UIDs 2001.. in this order).
   service_users = [
     "soc-collector", "soc-publisher", "soc-detect", "soc-api", "soc-ai",
-    "soc-report", "soc-health", "soc-web", "soc-proxy",
+    "soc-report", "soc-health", "soc-web", "soc-proxy", "soc-indexer",
   ]
 
   data_volumes = {
@@ -119,13 +119,130 @@ data "aws_iam_policy_document" "collector_publisher" {
 # Database logins use short-lived IAM tokens, one PostgreSQL role per function:
 #   soc_api       run-time application role (data access only, see database/roles.sql)
 #   soc_migrator  schema owner, used only while running migrations
+#   soc_worker    stream workers: detections, incidents, checkpoints (no users, sessions or configuration)
 data "aws_iam_policy_document" "db_connect" {
-  for_each = { backend = "soc_api", db-migrator = "soc_migrator" }
+  for_each = { backend = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker" }
 
   statement {
     sid       = "ConnectAsOneDatabaseUser"
     actions   = ["rds-db:connect"]
     resources = ["arn:${local.partition}:rds-db:${var.aws_region}:${local.account_id}:dbuser:${module.rds.resource_id}/${each.value}"]
+  }
+}
+
+# --- Milestone 5: stream workers, event search, alert topics ----------------------------------
+locals {
+  opensearch_domain_name = "${local.name_prefix}-events"
+  opensearch_domain_arn  = "arn:${local.partition}:es:${var.aws_region}:${local.account_id}:domain/${local.opensearch_domain_name}"
+  sns_topic_arns = {
+    for k in ["alerts", "escalation"] : k => "arn:${local.partition}:sns:${var.aws_region}:${local.account_id}:${local.name_prefix}-${k}"
+  }
+}
+
+data "aws_iam_policy_document" "stream_reader" {
+  statement {
+    sid = "ReadEventStream"
+    actions = [
+      "kinesis:GetRecords",
+      "kinesis:GetShardIterator",
+      "kinesis:ListShards",
+      "kinesis:DescribeStreamSummary",
+    ]
+    resources = [local.kinesis_stream_arn]
+  }
+
+  statement {
+    sid       = "DecryptStream"
+    actions   = ["kms:Decrypt"]
+    resources = [module.kms.key_arns["data"]]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["kinesis.${var.aws_region}.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "detection_worker" {
+  source_policy_documents = [
+    data.aws_iam_policy_document.stream_reader.json,
+    data.aws_iam_policy_document.db_connect["worker"].json,
+  ]
+
+  statement {
+    sid       = "PublishAlerts"
+    actions   = ["sns:Publish"]
+    resources = values(local.sns_topic_arns)
+  }
+
+  statement {
+    sid       = "EncryptAlerts"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [module.kms.key_arns["data"]]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["sns.${var.aws_region}.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "DetectionMetrics"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["SOC/Detection"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "opensearch_indexer" {
+  source_policy_documents = [
+    data.aws_iam_policy_document.stream_reader.json,
+    data.aws_iam_policy_document.db_connect["worker"].json,
+  ]
+
+  statement {
+    sid       = "BulkIndex"
+    actions   = ["es:ESHttpPost"]
+    resources = ["${local.opensearch_domain_arn}/_bulk"]
+  }
+
+  statement {
+    sid       = "CheckIndexTemplate"
+    actions   = ["es:ESHttpGet"]
+    resources = ["${local.opensearch_domain_arn}/_index_template/soc-events"]
+  }
+
+  statement {
+    sid       = "IndexerMetrics"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["SOC/Indexer"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "backend" {
+  source_policy_documents = [data.aws_iam_policy_document.db_connect["backend"].json]
+
+  statement {
+    sid       = "SearchEvents"
+    actions   = ["es:ESHttpPost"]
+    resources = ["${local.opensearch_domain_arn}/soc-events-*/_search"]
+  }
+}
+
+data "aws_iam_policy_document" "opensearch_admin" {
+  statement {
+    sid       = "AdministerSearchDomainOverHttp"
+    actions   = ["es:ESHttp*"]
+    resources = ["${local.opensearch_domain_arn}/*"]
   }
 }
 
@@ -142,8 +259,20 @@ module "iam" {
       policy_json = data.aws_iam_policy_document.collector_publisher.json
     }
     backend = {
-      description = "Backend API: connect to PostgreSQL as soc_api only"
-      policy_json = data.aws_iam_policy_document.db_connect["backend"].json
+      description = "Backend API: PostgreSQL as soc_api, search requests to the event indices"
+      policy_json = data.aws_iam_policy_document.backend.json
+    }
+    detection-worker = {
+      description = "Detection engine: read the event stream, PostgreSQL as soc_worker, publish alerts"
+      policy_json = data.aws_iam_policy_document.detection_worker.json
+    }
+    opensearch-indexer = {
+      description = "Indexer: read the event stream, bulk-index into OpenSearch, PostgreSQL as soc_worker"
+      policy_json = data.aws_iam_policy_document.opensearch_indexer.json
+    }
+    opensearch-admin = {
+      description = "OpenSearch set-up only: index template, lifecycle policy, access roles"
+      policy_json = data.aws_iam_policy_document.opensearch_admin.json
     }
     db-migrator = {
       description = "Schema migrations: connect to PostgreSQL as soc_migrator only"
@@ -310,4 +439,45 @@ module "rds" {
   allocated_storage_gb  = var.db_allocated_storage_gb
   multi_az              = var.db_multi_az
   backup_retention_days = var.db_backup_retention_days
+}
+
+# --- Milestone 5: event search and alert topics ----------------------------------------------
+module "opensearch" {
+  source = "../../modules/opensearch"
+
+  name_prefix              = local.name_prefix
+  domain_name              = local.opensearch_domain_name
+  engine_version           = var.opensearch_engine_version
+  vpc_id                   = module.network.vpc_id
+  subnets                  = module.network.private_subnets
+  client_security_group_id = module.network.host_security_group_id
+  kms_key_arn              = module.kms.key_arns["opensearch"]
+  logs_kms_key_arn         = module.kms.key_arns["logs"]
+  log_group_prefix         = "/soc/${var.environment}"
+
+  master_role_arn = module.iam.function_role_arns["opensearch-admin"]
+  client_role_arns = [
+    module.iam.function_role_arns["opensearch-indexer"],
+    module.iam.function_role_arns["backend"],
+  ]
+
+  data_instance_type         = var.opensearch_data_instance_type
+  data_instance_count        = var.opensearch_data_instance_count
+  dedicated_master_type      = var.opensearch_master_instance_type
+  dedicated_master_count     = var.opensearch_master_instance_count
+  volume_size_gb             = var.opensearch_volume_size_gb
+  create_service_linked_role = var.opensearch_create_service_linked_role
+}
+
+module "sns" {
+  source = "../../modules/sns"
+
+  name_prefix         = local.name_prefix
+  kms_key_arn         = module.kms.key_arns["data"]
+  publisher_role_arns = [module.iam.function_role_arns["detection-worker"]]
+
+  topics = {
+    alerts     = { display_name = "SOC alerts", subscriptions = var.alert_subscriptions }
+    escalation = { display_name = "SOC escalation", subscriptions = var.escalation_subscriptions }
+  }
 }

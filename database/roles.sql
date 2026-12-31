@@ -2,6 +2,8 @@
 --
 --   soc_migrator  owns the schema objects and runs migrations (alembic). Not used by the running application.
 --   soc_api       used by the backend at run time: data access only, no schema changes.
+--   soc_worker    used by the stream workers (indexer, detection): reads reference data, writes only
+--                 detections, incidents, notifications, checkpoints and audit entries.
 --
 -- The audit trail is append-only at two levels: a trigger rejects UPDATE/DELETE/TRUNCATE for
 -- everyone, and soc_api has no UPDATE/DELETE/TRUNCATE privilege on audit_events and, not being
@@ -11,7 +13,7 @@
 -- after every migration (applies grants to new tables):
 --     psql -v ON_ERROR_STOP=1 -v db=soc -f roles.sql
 -- No passwords are set here. On RDS with IAM database authentication also run:
---     GRANT rds_iam TO soc_api, soc_migrator;
+--     GRANT rds_iam TO soc_api, soc_worker, soc_migrator;
 -- STATUS: tested on PostgreSQL 16 locally; NOT TESTED on Amazon RDS.
 
 DO $$
@@ -22,14 +24,18 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'soc_api') THEN
         CREATE ROLE soc_api LOGIN;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'soc_worker') THEN
+        CREATE ROLE soc_worker LOGIN;
+    END IF;
 END $$;
 
-GRANT CONNECT ON DATABASE :"db" TO soc_api, soc_migrator;
-GRANT USAGE ON SCHEMA public TO soc_api;
+GRANT CONNECT ON DATABASE :"db" TO soc_api, soc_worker, soc_migrator;
+GRANT USAGE ON SCHEMA public TO soc_api, soc_worker;
 GRANT USAGE, CREATE ON SCHEMA public TO soc_migrator;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO soc_api;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO soc_api;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO soc_api, soc_worker;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO soc_worker;
 
 DO $$
 BEGIN
@@ -44,5 +50,14 @@ BEGIN
     -- Migration bookkeeping is read-only for the application (the health check reads the revision).
     IF to_regclass('public.alembic_version') IS NOT NULL THEN
         REVOKE INSERT, UPDATE, DELETE ON alembic_version FROM soc_api;
+    END IF;
+
+    -- Stream workers: write access to exactly the tables they maintain. No access to sessions.
+    IF to_regclass('public.stream_checkpoints') IS NOT NULL THEN
+        GRANT INSERT, UPDATE ON incidents, incident_events, detection_rules, detection_rule_versions,
+            detection_results, notification_records, stream_checkpoints, pipeline_dead_letters TO soc_worker;
+        GRANT UPDATE (first_seen_at, last_seen_at) ON firewalls TO soc_worker;
+        GRANT INSERT ON audit_events TO soc_worker;
+        REVOKE ALL ON user_sessions, oidc_login_states FROM soc_worker;
     END IF;
 END $$;

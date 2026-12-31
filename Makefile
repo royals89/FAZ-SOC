@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -46,3 +46,9 @@ backend-test: ## Backend API, authorization and schema tests (real PostgreSQL in
 
 db-check: ## Fail if the models and the migrations have drifted (needs SOC_DATABASE_URL at migration head)
 	cd database && alembic check
+
+rules-test: ## Run every detection rule's own test cases (synthetic events)
+	cd workers && PYTHONPATH=.:../collector python -m soc_workers.detection.selftest ../detection-rules
+
+workers-test: ## Detection engine, stream consumer, incident/alert and indexer tests (real PostgreSQL, emulated Kinesis/SNS, OpenSearch stub)
+	cd workers && python -m pytest -q tests

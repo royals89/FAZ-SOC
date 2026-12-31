@@ -1,0 +1,40 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: admin.login_failures
+name: Repeated firewall administrator login failures
+description: Several failed administrator logins on one firewall from one address.
+category: admin_login
+severity: medium
+confidence: medium
+type: threshold
+match:
+  all:
+  - field: message_id
+    op: eq
+    value: 32002
+group_by:
+- device_id
+- actor_ip
+threshold: 5
+window_seconds: 300
+suppress_seconds: 900
+enabled: true
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: 'UNVERIFIED against real FortiAnalyzer 7.6.9 output. Keys on FortiOS message IDs from the FortiOS 7.6.4 Log Reference. '
+tests:
+- name: 5 failures
+  events:
+  - at: 0
+    every: 10
+    count: 5
+    raw: logid="0100032002" type="event" subtype="system" devid="FGTESTSN00000001" user="admin" srcip=203.0.113.9 status="failed"
+  expect_detections: 1
+- name: 4 failures
+  events:
+  - at: 0
+    every: 10
+    count: 4
+    raw: logid="0100032002" type="event" subtype="system" devid="FGTESTSN00000001" user="admin" srcip=203.0.113.9 status="failed"
+  expect_detections: 0

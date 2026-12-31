@@ -133,6 +133,9 @@ class Settings:
     stream_poll_seconds: float = 2.0
     docs_enabled: bool = True
     log_level: str = "INFO"
+    opensearch_endpoint: str | None = None
+    opensearch_auth: str = "sigv4"
+    aws_region: str = "ap-south-1"
 
     @property
     def session_cookie_name(self) -> str:
@@ -161,4 +164,6 @@ class Settings:
             auth_rate_limit_per_minute=_int("SOC_AUTH_RATE_LIMIT_PER_MINUTE", 20),
             trusted_proxy_hops=_int("SOC_TRUSTED_PROXY_HOPS", 1),
             max_stream_clients=_int("SOC_MAX_STREAM_CLIENTS", 50),
-            docs_enabled=_bool("SOC_API_DOCS_ENABLED", True), log_level=_env("SOC_LOG_LEVEL", "INFO"))
+            docs_enabled=_bool("SOC_API_DOCS_ENABLED", True), log_level=_env("SOC_LOG_LEVEL", "INFO"),
+            opensearch_endpoint=_env("SOC_OPENSEARCH_ENDPOINT"), opensearch_auth=_env("SOC_OPENSEARCH_AUTH", "sigv4"),
+            aws_region=_env("AWS_REGION", "ap-south-1"))

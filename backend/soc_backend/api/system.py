@@ -18,7 +18,7 @@ from ..models import Incident
 from ..security import sessions
 
 router = APIRouter(tags=["system"])
-EXPECTED_SCHEMA_REVISION = "0001"
+EXPECTED_SCHEMA_REVISION = "0002"
 
 
 def _db_status(request: Request) -> dict:

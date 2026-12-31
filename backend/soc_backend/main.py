@@ -14,7 +14,8 @@ from . import __version__, errors, logging_setup
 from .api import admin, auth, dashboard, events, incidents, inventory, records, system
 from .config import Settings
 from .db import make_engine, make_session_factory
-from .eventstore import NotConfiguredEventStore
+from .eventstore import NotConfiguredEventStore, OpenSearchEventStore
+from .opensearch import OpenSearchClient
 from .middleware import RateLimiter, RequestContextMiddleware
 from .security import sessions
 from .security.oidc import OidcClient
@@ -53,6 +54,10 @@ def create_app(settings: Settings | None = None, *, engine=None, oidc_client: Oi
     app.state.settings = settings
     app.state.session_factory = factory
     app.state.oidc = oidc_client if oidc_client is not None else (OidcClient(settings.oidc) if settings.oidc else None)
+    if event_store is None and settings.opensearch_endpoint:
+        event_store = OpenSearchEventStore(OpenSearchClient(
+            settings.opensearch_endpoint, auth=settings.opensearch_auth, region=settings.aws_region,
+            allow_insecure=settings.opensearch_auth == "none"))
     app.state.event_store = event_store or NotConfiguredEventStore()
     app.state.stream_clients = 0
     app.state.log = logging.getLogger("soc.api")

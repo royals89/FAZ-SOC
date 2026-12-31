@@ -275,6 +275,8 @@ class Incident(Base):
     category: Mapped[str | None] = mapped_column(String(64), index=True)
     source: Mapped[str] = mapped_column(String(16), nullable=False)
     dedup_key: Mapped[str | None] = mapped_column(String(255), unique=True)
+    # Detection rule + correlation values. Later detections with the same key join the open incident.
+    correlation_key: Mapped[str | None] = mapped_column(String(255), index=True)
     site_id: Mapped[uuid.UUID | None] = fk("sites.id", nullable=True, ondelete="SET NULL")
     firewall_id: Mapped[uuid.UUID | None] = fk("firewalls.id", nullable=True, ondelete="SET NULL")
     first_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -361,7 +363,7 @@ class DetectionResult(Base):
     id: Mapped[uuid.UUID] = pk()
     rule_version_id: Mapped[uuid.UUID] = fk("detection_rule_versions.id")
     incident_id: Mapped[uuid.UUID | None] = fk("incidents.id", nullable=True, ondelete="SET NULL")
-    dedup_key: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    dedup_key: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)  # replays do not duplicate
     devid: Mapped[str | None] = mapped_column(String(64), index=True)
     matched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     event_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
@@ -473,12 +475,47 @@ class NotificationRecord(Base):
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
     target: Mapped[str] = mapped_column(String(512), nullable=False)
     dedup_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, server_default=text("'incident_created'"))
+    subject: Mapped[str | None] = mapped_column(String(255))
+    payload: Mapped[dict | None] = mapped_column(JSONB)  # what is sent; no raw logs
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default=text("'pending'"))
     provider_message_id: Mapped[str | None] = mapped_column(String(255))
     error: Mapped[str | None] = mapped_column(Text)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
+
+
+# --- Stream processing ------------------------------------------------------------------
+
+class StreamCheckpoint(Base):
+    """Last record fully processed by a stream consumer, per shard."""
+    __tablename__ = "stream_checkpoints"
+
+    consumer: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stream: Mapped[str] = mapped_column(String(128), primary_key=True)
+    shard_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    sequence_number: Mapped[str] = mapped_column(String(128), nullable=False)
+    arrival_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    shard_ended: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    updated_at: Mapped[datetime] = updated()
+
+
+class PipelineDeadLetter(Base):
+    """A record a consumer could not process. Holds a reference and the reason, never the log itself
+    (the original stays in the stream for 7 days and in the archive for 90)."""
+    __tablename__ = "pipeline_dead_letters"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    consumer: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    shard_id: Mapped[str | None] = mapped_column(String(128))
+    sequence_number: Mapped[str | None] = mapped_column(String(128))
+    event_id: Mapped[str | None] = mapped_column(String(26), index=True)
+    reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    error: Mapped[str | None] = mapped_column(String(1024))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
 
 
 # --- Audit and configuration -----------------------------------------------------------

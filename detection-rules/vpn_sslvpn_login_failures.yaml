@@ -1,0 +1,58 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: vpn.sslvpn_login_failures
+name: Repeated SSL VPN login failures
+description: 'Many failed SSL VPN logins from one remote address in a short time: password guessing or a misconfigured client.'
+category: vpn_authentication
+severity: medium
+confidence: medium
+type: threshold
+match:
+  all:
+  - field: message_id
+    op: eq
+    value: 39426
+group_by:
+- actor_ip
+threshold: 10
+window_seconds: 300
+suppress_seconds: 900
+enabled: true
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: UNVERIFIED against real FortiAnalyzer 7.6.9 output. Keys on FortiOS message IDs from the FortiOS 7.6.4 Log Reference. Threshold is
+  a starting hypothesis.
+tests:
+- name: 10 failures in 90 s fire once
+  events:
+  - at: 0
+    every: 10
+    count: 10
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.50 user="user{i}" reason="sslvpn_login_permission_denied"
+  expect_detections: 1
+- name: 9 failures do not fire
+  events:
+  - at: 0
+    every: 10
+    count: 9
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  expect_detections: 0
+- name: 10 failures spread over 50 minutes do not fire
+  events:
+  - at: 0
+    every: 300
+    count: 10
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  expect_detections: 0
+- name: failures from different addresses are counted separately
+  events:
+  - at: 0
+    every: 5
+    count: 9
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  - at: 1
+    every: 5
+    count: 9
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.51 user="jdoe" reason="sslvpn_login_permission_denied"
+  expect_detections: 0

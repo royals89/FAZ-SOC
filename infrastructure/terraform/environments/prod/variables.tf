@@ -257,3 +257,70 @@ variable "db_backup_retention_days" {
     error_message = "db_backup_retention_days must be between 7 and 35."
   }
 }
+
+# --- Milestone 5 -----------------------------------------------------------------------------
+variable "opensearch_engine_version" {
+  description = "UNVERIFIED default. Confirm with `aws opensearch list-versions --region ap-south-1` before planning."
+  type        = string
+  default     = "OpenSearch_2.19"
+  validation {
+    condition     = can(regex("^OpenSearch_[0-9]+\\.[0-9]+$", var.opensearch_engine_version))
+    error_message = "opensearch_engine_version must look like OpenSearch_<major>.<minor>."
+  }
+}
+
+# Sizing below is the Milestone 0 planning hypothesis (7 days of 50-60 GB/day, one replica). It is NOT a measured
+# size: the plan requires recalculating after indexing representative FortiAnalyzer logs.
+variable "opensearch_data_instance_type" {
+  type    = string
+  default = "r7g.xlarge.search"
+}
+
+variable "opensearch_data_instance_count" {
+  type    = number
+  default = 3
+}
+
+variable "opensearch_master_instance_type" {
+  type    = string
+  default = "m7g.large.search"
+}
+
+variable "opensearch_master_instance_count" {
+  type    = number
+  default = 3
+}
+
+variable "opensearch_volume_size_gb" {
+  description = "gp3 volume per data node."
+  type        = number
+  default     = 400
+}
+
+variable "opensearch_create_service_linked_role" {
+  description = "Create AWSServiceRoleForAmazonOpenSearchService. Leave false if the account already has it."
+  type        = bool
+  default     = false
+}
+
+variable "alert_subscriptions" {
+  description = "Who receives high and critical alerts, e.g. [{ protocol = \"email\", endpoint = \"...\" }]. Empty: the topic exists but nobody is notified."
+  type = list(object({
+    protocol = string
+    endpoint = string
+  }))
+  default = []
+  validation {
+    condition     = alltrue([for s in var.alert_subscriptions : contains(["email", "email-json", "sms", "https", "sqs", "lambda"], s.protocol)])
+    error_message = "Subscription protocol must be one of email, email-json, sms, https, sqs, lambda."
+  }
+}
+
+variable "escalation_subscriptions" {
+  description = "Who receives escalations for incidents nobody picked up."
+  type = list(object({
+    protocol = string
+    endpoint = string
+  }))
+  default = []
+}

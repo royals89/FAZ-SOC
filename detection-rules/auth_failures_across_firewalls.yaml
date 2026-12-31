@@ -1,0 +1,49 @@
+# Test events below are SYNTHETIC. See docs/milestone-5/Detection_Rules.md for the file format.
+id: auth.failures_across_firewalls
+name: Failed logins from one address across several firewalls
+description: 'One source address failed VPN, administrator or user authentication on three or more firewalls: coordinated password guessing.'
+category: distributed_login_failures
+severity: high
+confidence: medium
+type: distinct
+match:
+  all:
+  - field: message_id
+    op: in
+    value:
+    - 39426
+    - 32002
+    - 43009
+group_by:
+- actor_ip
+distinct_field: device_id
+threshold: 3
+window_seconds: 600
+suppress_seconds: 1800
+enabled: true
+version: 1
+author: SOC engineering
+created: '2026-12-31'
+modified: '2026-12-31'
+validation: 'UNVERIFIED against real FortiAnalyzer 7.6.9 output. Keys on FortiOS message IDs from the FortiOS 7.6.4 Log Reference. '
+tests:
+- name: failures on 3 firewalls
+  events:
+  - at: 0
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  - at: 30
+    raw: logid="0100032002" type="event" subtype="system" devid="FGTESTSN00000002" user="admin" srcip=203.0.113.50 status="failed"
+  - at: 60
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000003" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  expect_detections: 1
+- name: many failures on 2 firewalls
+  events:
+  - at: 0
+    every: 5
+    count: 20
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000001" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  - at: 2
+    every: 5
+    count: 20
+    raw: logid="0101039426" type="event" subtype="vpn" devid="FGTESTSN00000002" remip=203.0.113.50 user="jdoe" reason="sslvpn_login_permission_denied"
+  expect_detections: 0

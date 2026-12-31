@@ -237,3 +237,46 @@ def test_duplicate_delivery_is_identifiable_by_event_id(tmp_path):
     for e in envs:
         by_id.setdefault(e["event_id"], set()).add(e["raw_sha256"])
     assert len(by_id) == n and all(len(v) == 1 for v in by_id.values())   # ...and collapse exactly by event_id
+
+
+def test_link_loss_resets_connections_mid_message_then_traffic_resumes(tmp_path):
+    """Direct Connect drop as the collector sees it: established connections die without a clean close,
+    one of them in the middle of a line, and the sender reconnects later. Everything that arrived
+    complete is stored once; the cut-off line is kept and flagged, not silently dropped or merged."""
+    import struct
+    port = _free_port()
+    p = _spawn_receiver(tmp_path, port)
+    try:
+        conns = [socket.create_connection(("127.0.0.1", port)) for _ in range(3)]
+        for i in range(300):
+            conns[i % 3].sendall(line(i, "a"))
+        conns[0].sendall(b'devid="FGTESTa" seq=9999 pad="cut-off-in-the-mid')          # no newline: the link dies here
+        time.sleep(0.5)
+        for c in conns:                                                                  # RST, not FIN
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            c.close()
+        time.sleep(1.0)                                                                  # outage
+        sent_b = _blast(port, "b", count=500)                                            # link is back, sender reconnects
+        time.sleep(1.0)
+    finally:
+        p.send_signal(signal.SIGTERM)
+        assert p.wait(timeout=40) == 0, p.stderr.read().decode()[-2000:]
+
+    r = SpoolReader(tmp_path)
+    envs = []
+    while True:
+        recs, end = r.read_batch()
+        if not recs:
+            break
+        envs += [json.loads(envelope.unpack(x)[1]) for x in recs]
+        r.pos = end
+    r.close()
+    raws = [envelope.raw_bytes(e) for e in envs]
+    a = sorted(int(x.split(b"seq=")[1].split(b" ")[0]) for x in raws if b"FGTESTa" in x and b"seq=9999" not in x)
+    b = [int(x.split(b"seq=")[1].split(b" ")[0]) for x in raws if b"FGTESTb" in x]
+    assert a == list(range(300)), "every complete line sent before the drop is stored exactly once"
+    assert b == list(range(sent_b)), "traffic after reconnection is stored in order"
+    cut = [e for e in envs if b"seq=9999" in envelope.raw_bytes(e)]
+    assert len(cut) == 1 and cut[0].get("truncated") is True, "the cut-off line is kept and flagged as truncated"
+    assert len({e["event_id"] for e in envs}) == len(envs)
+    print(f"\n[measured] link loss: 300/300 complete lines stored, 1 cut-off line kept and flagged, {len(b)}/{sent_b} stored after reconnect")

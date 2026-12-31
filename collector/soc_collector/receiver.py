@@ -55,6 +55,7 @@ class Receiver:
         self.rejected_connections = 0
         self.oversize_messages = 0
         self.truncated_messages = 0
+        self.connection_resets = 0
         self.no_devid = 0
         self.last_event_ts: float | None = None
         self.faz: dict[str, dict] = {
@@ -191,6 +192,13 @@ class Receiver:
                 if not self._stopping:
                     continue
                 data = b""  # shutting down: flush buffered bytes, then leave
+            except (ConnectionError, ssl.SSLError) as e:
+                # The link died without a clean close (reset, path failure). Bytes already received
+                # are still data: treat it as end of stream so a cut-off message is stored and
+                # flagged as truncated instead of being discarded with the connection.
+                self.connection_resets += 1
+                log.warning("connection from %s ended abnormally: %s", peer_ip, e)
+                data = b""
             frames = framer.feed(data) if data else framer.eof()
             payloads: list[bytes] = []
             nbytes = 0
@@ -280,6 +288,7 @@ class Receiver:
             "rejected_connections_total": self.rejected_connections,
             "oversize_messages_total": self.oversize_messages,
             "truncated_messages_total": self.truncated_messages,
+            "connection_resets_total": self.connection_resets,
             "messages_without_devid_total": self.no_devid,
             "active_connections": len(self._conns),
             "faz_sources": self.faz,

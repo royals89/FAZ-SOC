@@ -1,0 +1,100 @@
+{
+  "synthetic": true,
+  "cpu_count": 4,
+  "indexer": {
+    "events": 200000,
+    "indexed": 200000,
+    "found_in_opensearch": 200000,
+    "rejected": 0,
+    "seconds": 32.5,
+    "events_per_second": 6155,
+    "envelope_mb_per_second": 3.2,
+    "bulk_requests": 120,
+    "avg_envelope_bytes": 520,
+    "note": "one indexer process, one local OpenSearch node on the same machine"
+  },
+  "api_latency": {
+    "requests_per_endpoint": 60,
+    "concurrency": 1,
+    "endpoints": {
+      "dashboard summary": {
+        "status": 200,
+        "p50_ms": 45.7,
+        "p95_ms": 54.6,
+        "max_ms": 77.7
+      },
+      "incident list (50 of 5000)": {
+        "status": 200,
+        "p50_ms": 86.3,
+        "p95_ms": 100.8,
+        "max_ms": 107.1
+      },
+      "incident list filtered": {
+        "status": 200,
+        "p50_ms": 79.4,
+        "p95_ms": 96.2,
+        "max_ms": 101.1
+      },
+      "incident search": {
+        "status": 200,
+        "p50_ms": 89.8,
+        "p95_ms": 105.6,
+        "max_ms": 110.6
+      },
+      "event search, last 4 days, newest 100 of 200000": {
+        "status": 200,
+        "p50_ms": 44.7,
+        "p95_ms": 199.9,
+        "max_ms": 311.0
+      },
+      "event search by source IP": {
+        "status": 200,
+        "p50_ms": 23.8,
+        "p95_ms": 29.3,
+        "max_ms": 32.8
+      },
+      "event search by firewall": {
+        "status": 200,
+        "p50_ms": 39.5,
+        "p95_ms": 47.2,
+        "max_ms": 52.5
+      },
+      "audit trail": {
+        "status": 200,
+        "p50_ms": 16.7,
+        "p95_ms": 21.4,
+        "max_ms": 24.0
+      },
+      "health details": {
+        "status": 200,
+        "p50_ms": 23.0,
+        "p95_ms": 27.6,
+        "max_ms": 29.1
+      }
+    },
+    "note": "sequential requests through the in-process test client; excludes proxy, TLS and network"
+  },
+  "reports": {
+    "type": "weekly_soc",
+    "incidents_in_database": 5000,
+    "event_days_with_statistics": 5,
+    "daily_statistics_seconds": 0.12,
+    "by_format": {
+      "pdf": {
+        "status": "completed",
+        "seconds": 0.9,
+        "size_kb": 78.0
+      },
+      "xlsx": {
+        "status": "completed",
+        "seconds": 0.34,
+        "size_kb": 88.8
+      },
+      "csv": {
+        "status": "completed",
+        "seconds": 0.07,
+        "size_kb": 147.3
+      }
+    }
+  }
+}

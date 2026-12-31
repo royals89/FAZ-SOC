@@ -201,3 +201,25 @@ def test_internal_errors_carry_the_correlation_id(env, users, monkeypatch):
     monkeypatch.setattr(dashboard.sessions, "now", boom)
     r = users.analyst.get("/dashboard/summary")
     assert r.status_code == 500 and r.json()["error"]["correlation_id"] == r.headers["x-request-id"]
+
+
+def test_database_outage_is_a_503_with_retry_after_and_no_details(env, users):
+    """RDS failover or network loss: a signed-in request gets a temporary-failure answer, not a 500 and not a driver message."""
+    from sqlalchemy import create_engine
+    from soc_backend.db import make_session_factory
+    assert users.analyst.get("/incidents").status_code == 200 and users.lead.me["csrf_token"]
+    working = env.app.state.session_factory
+    dead = create_engine("postgresql+psycopg://nobody@127.0.0.1:1/none", connect_args={"connect_timeout": 1})
+    env.app.state.session_factory = make_session_factory(dead)
+    try:
+        r = users.analyst.get("/incidents")
+        assert r.status_code == 503 and r.json()["error"]["code"] == "database_unavailable"
+        assert r.headers["retry-after"] == "15" and r.json()["error"]["correlation_id"] == r.headers["x-request-id"]
+        assert "127.0.0.1" not in r.text and "nobody" not in r.text and "psycopg" not in r.text
+        w = users.lead.post("/incidents", {"title": "t", "severity": "low"})
+        assert w.status_code == 503
+    finally:
+        env.app.state.session_factory = working
+        dead.dispose()
+    assert users.analyst.get("/incidents").status_code == 200           # recovers without a restart
+    assert env.sql("SELECT count(*) FROM incidents")[0][0] == 0

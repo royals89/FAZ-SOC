@@ -1,0 +1,68 @@
+{
+  "synthetic": true,
+  "event_bytes": 701,
+  "cpu_count": 4,
+  "backlog_raw_gb": 2.0,
+  "outage": {
+    "events_sent": 2854000,
+    "events_stored": 2854000,
+    "published_during_outage": 0,
+    "failed_publish_calls": 132,
+    "fill_seconds": 65.7,
+    "fill_mb_s": 30.4,
+    "spool_bytes": 2825460336,
+    "spool_bytes_per_raw_byte": 1.412
+  },
+  "recovery": {
+    "drain_seconds": 14.6,
+    "drain_mb_s": 188.8,
+    "live_ingest_during_drain": "1x baseline",
+    "publisher_restarted_mid_drain": true
+  },
+  "accounting": {
+    "events_sent": 2868500,
+    "events_stored_by_receiver": 2868500,
+    "unique_events_published": 2868500,
+    "publish_deliveries": 2868500,
+    "lost": 0,
+    "duplicates_delivered": 0
+  },
+  "rate_limited_drain": {
+    "shards": 6,
+    "configured_limit_mib_s": 6,
+    "measured_mib_s": 6.3
+  },
+  "five_day_extrapolation": {
+    "status": "EXTRAPOLATED, NOT MEASURED",
+    "assumption": "Kinesis provisioned write limit of 1 MiB/s per shard is the bottleneck; payload evenly spread over shards",
+    "five_day_raw_gb": 300,
+    "five_day_spool_gb": 423.6,
+    "by_shards": [
+      {
+        "shards": 4,
+        "write_limit_mib_s": 4,
+        "hours_to_clear_five_day_backlog_with_1x_live": 36.6
+      },
+      {
+        "shards": 6,
+        "write_limit_mib_s": 6,
+        "hours_to_clear_five_day_backlog_with_1x_live": 22.2
+      },
+      {
+        "shards": 8,
+        "write_limit_mib_s": 8,
+        "hours_to_clear_five_day_backlog_with_1x_live": 15.9
+      },
+      {
+        "shards": 10,
+        "write_limit_mib_s": 10,
+        "hours_to_clear_five_day_backlog_with_1x_live": 12.4
+      },
+      {
+        "shards": 16,
+        "write_limit_mib_s": 16,
+        "hours_to_clear_five_day_backlog_with_1x_live": 7.4
+      }
+    ]
+  }
+}

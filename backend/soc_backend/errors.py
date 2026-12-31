@@ -7,7 +7,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, InterfaceError, OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .logging_setup import correlation_id
@@ -55,6 +55,17 @@ def install(app: FastAPI) -> None:
         log.warning("rejected value on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__)
         return JSONResponse(body("invalid_input", "A value in the request cannot be processed",
                                  cid=getattr(request.state, "correlation_id", None)), status_code=400)
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    async def _database_down(request: Request, exc: Exception):
+        # The database cannot be reached or dropped the connection (failover, restart, network).
+        # 503 with Retry-After tells the interface and any proxy that this is temporary. The driver's
+        # message names hosts and users, so it is logged and never returned.
+        log.error("database unavailable on %s %s: %s", request.method, request.url.path, type(getattr(exc, "orig", exc)).__name__)
+        return JSONResponse(body("database_unavailable", "The service is temporarily unavailable. Try again shortly.",
+                                 cid=getattr(request.state, "correlation_id", None)),
+                            status_code=503, headers={"Retry-After": "15"})
 
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):

@@ -117,7 +117,7 @@ variable "root_volume_gb" {
 }
 
 variable "spool_volume_gb" {
-  description = "Collector spool. 500 GB covers ~5 days at 60 GB/day with ~70% utilisation (sizing hypothesis)."
+  description = "Collector spool. Measured with synthetic 700-byte events: the spool stores 1.41 bytes per raw byte (about 290 bytes of envelope per event), so 5 days at 60 GB/day need about 424 GB of the 475 GB usable below the 95% hard limit. Smaller real events need more: re-size once the real mean event size is known (docs/milestone-9/Performance_Test_Report.md)."
   type        = number
   default     = 500
   validation {

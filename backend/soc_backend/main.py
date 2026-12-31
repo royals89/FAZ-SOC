@@ -12,10 +12,12 @@ from fastapi import APIRouter, FastAPI
 
 from . import __version__, errors, logging_setup
 from .api import admin, auth, dashboard, events, incidents, inventory, records, system, ui
-from .config import Settings
+from .config import ConfigError, Settings
 from .db import make_engine, make_session_factory
 from .eventstore import NotConfiguredEventStore, OpenSearchEventStore
 from .opensearch import OpenSearchClient
+from .platform_metrics import CloudWatchMetrics, parse_resources
+from .reportstore import DirectoryStore, S3Store
 from .middleware import RateLimiter, RequestContextMiddleware
 from .security import sessions
 from .security.oidc import OidcClient
@@ -31,7 +33,8 @@ FAZ-SOC backend API.
 
 
 def create_app(settings: Settings | None = None, *, engine=None, oidc_client: OidcClient | None = None,
-               event_store=None, limiter: RateLimiter | None = None) -> FastAPI:
+               event_store=None, limiter: RateLimiter | None = None, report_store=None,
+               platform_metrics=None) -> FastAPI:
     settings = settings or Settings.from_env()
     logging_setup.configure(settings.log_level)
     engine = engine or make_engine(settings.database)
@@ -60,6 +63,20 @@ def create_app(settings: Settings | None = None, *, engine=None, oidc_client: Oi
             allow_insecure=settings.opensearch_auth == "none"))
     app.state.event_store = event_store or NotConfiguredEventStore()
     app.state.stream_clients = 0
+    if report_store is None and settings.reports_enabled:
+        if settings.report_bucket:
+            from .awsauth import session as aws_session
+            report_store = S3Store(aws_session().client("s3", region_name=settings.aws_region), settings.report_bucket)
+        elif settings.report_local_dir and settings.environment != "prod":
+            report_store = DirectoryStore(settings.report_local_dir)
+        else:
+            raise ConfigError("SOC_REPORTS_ENABLED needs SOC_REPORT_BUCKET")
+    app.state.report_store = report_store
+    if platform_metrics is None and settings.monitored_resources:
+        from .awsauth import session as aws_session
+        platform_metrics = CloudWatchMetrics(aws_session().client("cloudwatch", region_name=settings.aws_region),
+                                             parse_resources(settings.monitored_resources))
+    app.state.platform_metrics = platform_metrics
     app.state.log = logging.getLogger("soc.api")
 
     errors.install(app)

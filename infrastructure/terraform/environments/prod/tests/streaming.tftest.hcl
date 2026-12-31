@@ -96,7 +96,7 @@ run "all_buckets_are_private_encrypted_and_acl_free" {
     error_message = "ACLs must be disabled on every bucket."
   }
   assert {
-    condition     = length(module.s3.public_access_blocks) == 3 && length(module.s3.encryption) == 3
+    condition     = length(module.s3.public_access_blocks) == 4 && length(module.s3.encryption) == 4
     error_message = "Expected exactly three buckets, each with default encryption."
   }
   assert {

@@ -13,7 +13,8 @@ Centralized SOC platform for FortiAnalyzer 7.6.9 logs on AWS (ap-south-1): durab
 | 4 — Backend and database | API, PostgreSQL schema and migrations, single sign-on (OIDC), role-based access, audit trail written; 121 tests pass against a local PostgreSQL and a **fake** identity provider; RDS Terraform validated offline; **not deployed, no real identity provider tested**. Event search, AI and report generation answer "not available". See [report](docs/milestone-4/Milestone_4_Report.md) |
 | 5 — Detection and OpenSearch | Deterministic rule engine (16 rules, all **unverified hypotheses**), incident creation, SNS alerting, OpenSearch indexer and event search, Terraform for the search domain and alert topics written; 126 worker tests pass on **synthetic** events with a local PostgreSQL and emulated Kinesis/SNS; OpenSearch code also passes against a real local OpenSearch 3.9.0 node; **not deployed, no real logs, not tested on the AWS OpenSearch service**. See [report](docs/milestone-5/Milestone_5_Report.md) |
 | 6 — AI investigation | Investigation agent (Strands Agents on Bedrock AgentCore Runtime) with nine read-only tools, evidence checks, SQS queue worker, API and analyst review, Terraform for the queue, roles and runtime written; 72 tests pass with the real agent SDKs, a local PostgreSQL and OpenSearch node, emulated SQS and a **FAKE model**; **no real model called, no model chosen, not deployed, investigation quality NOT TESTED**. Off by default. See [report](docs/milestone-6/Milestone_6_Report.md) |
-| 7 — Frontend | React/TypeScript interface with ten pages, role-aware navigation, live updates, light/dark mode, nginx TLS reverse proxy and compose services written; 18 unit and 13 browser tests pass against the real API with **DEMO DATA** and a dev-only identity provider; reports and CloudWatch-backed health are **NOT IMPLEMENTED** (Milestone 8); **images not built, not deployed**. See [report](docs/milestone-7/Milestone_7_Report.md) |
+| 7 — Frontend | React/TypeScript interface with ten pages, role-aware navigation, live updates, light/dark mode, nginx TLS reverse proxy and compose services written; 18 unit and 13 browser tests pass against the real API with **DEMO DATA** and a dev-only identity provider; **images not built, not deployed**. See [report](docs/milestone-7/Milestone_7_Report.md) |
+| 8 — Reporting and monitoring | Report worker (daily/weekly/monthly and five other reports as PDF/CSV/XLSX, scheduled through EventBridge), health worker, AI-outcome notices, 30 CloudWatch alarms, dashboard, operations topic, gated budget and 13 runbooks written; 155 backend, 159 worker, 51 Terraform and 15 browser tests pass with **DEMO DATA** and emulated AWS services; **not deployed, alarms never evaluated in AWS, no real logs**. See [report](docs/milestone-8/Milestone_8_Report.md) |
 | 8–10 | NOT IMPLEMENTED |
 
 No AWS resources have been created. No FortiAnalyzer has been touched. Nothing here is deployed.
@@ -37,7 +38,8 @@ No AWS resources have been created. No FortiAnalyzer has been touched. Nothing h
 | `scripts/discovery/` | Read-only AWS discovery | 0 |
 | `frontend/` | Web interface (React, TypeScript), its unit and browser tests | 7 |
 | `reverse-proxy/` | nginx TLS edge for the interface and API | 7 |
-| `docs/` | Milestone documents | 0–7 |
+| `docs/` | Milestone documents | 0–8 |
+| `docs/runbooks/` | Operational runbooks | 8 |
 | `monitoring/`, `tests/` | Not created yet | 8–9 |
 
 ## Collector tests (offline, synthetic data)

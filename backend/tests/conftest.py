@@ -89,12 +89,13 @@ def make_settings(**kw) -> Settings:
 class Env:
     """One application instance plus helpers to log synthetic users in."""
 
-    def __init__(self, engine, idp, **settings_kw):
+    def __init__(self, engine, idp, report_store=None, platform_metrics=None, **settings_kw):
         self.engine, self.idp = engine, idp
         self.settings = make_settings(**settings_kw)
         client = OidcClient(self.settings.oidc, transport=idp.transport) if self.settings.oidc else None
         self.limiter = RateLimiter()
-        self.app = create_app(self.settings, engine=engine, oidc_client=client, limiter=self.limiter)
+        self.app = create_app(self.settings, engine=engine, oidc_client=client, limiter=self.limiter,
+                              report_store=report_store, platform_metrics=platform_metrics)
 
     def client(self) -> TestClient:
         return TestClient(self.app, base_url=BASE, follow_redirects=False, raise_server_exceptions=False)

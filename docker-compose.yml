@@ -6,7 +6,7 @@
 #   detection-worker, opensearch-indexer, opensearch-setup ... Milestone 5 (this file)
 #   ai-worker ........................... Milestone 6 (this file; the agent itself runs in Bedrock AgentCore Runtime)
 #   frontend, reverse-proxy ............. Milestone 7 (this file)
-#   report-worker, health-worker ........ Milestone 8
+#   report-worker, health-worker ........ Milestone 8 (this file)
 #
 # STATUS: NOT TESTED with `docker compose config/up` (no Docker daemon in the
 # authoring session). YAML syntax is checked.
@@ -17,6 +17,8 @@
 #   workers: SOC_OPENSEARCH_ENDPOINT, SOC_ALERT_TOPIC_ARN (see docs/milestone-5/Detection_Operations.md)
 #   ai-worker: SOC_AI_QUEUE_URL, SOC_AI_RUNTIME_ARN (see docs/milestone-6/AI_Operations.md)
 #   reverse-proxy: SOC_UI_BIND_IP, certificate + key in /etc/soc/tls (see docs/milestone-7/Frontend_Operations.md)
+#   report-worker: SOC_REPORT_BUCKET, SOC_REPORT_QUEUE_URL; backend: SOC_REPORTS_ENABLED, SOC_MONITORED_RESOURCES
+#     (see docs/milestone-8/Reporting_and_Monitoring_Operations.md)
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -143,6 +145,11 @@ services:
       # AI investigation requests. false: the API answers 503 ai_not_configured. Set true only when ai-worker runs.
       SOC_AI_ENABLED: ${SOC_AI_ENABLED:-false}
       SOC_AI_DAILY_LIMIT: ${SOC_AI_DAILY_LIMIT:-200}
+      # Reports. false: the API answers 503 report_worker_not_configured. Set true only when report-worker runs.
+      SOC_REPORTS_ENABLED: ${SOC_REPORTS_ENABLED:-false}
+      SOC_REPORT_BUCKET: ${SOC_REPORT_BUCKET:-}
+      # Health page metrics: the Terraform output monitored_resources_json. Empty: the page shows "No data".
+      SOC_MONITORED_RESOURCES: ${SOC_MONITORED_RESOURCES:-}
     volumes:
       # Short-lived credentials for the backend role only (rds-db:connect as soc_api).
       - /run/soc/creds/backend:/run/creds:ro
@@ -205,6 +212,11 @@ services:
       SOC_ALERT_ESCALATION_TOPIC_ARN: ${SOC_ALERT_ESCALATION_TOPIC_ARN:-}
       SOC_ALERT_MIN_SEVERITY: ${SOC_ALERT_MIN_SEVERITY:-high}
       SOC_ALERT_MAX_PER_10MIN: ${SOC_ALERT_MAX_PER_10MIN:-30}
+      # Minutes an unacknowledged incident waits before the escalation topic is notified.
+      SOC_ESCALATE_CRITICAL_MINUTES: ${SOC_ESCALATE_CRITICAL_MINUTES:-15}
+      SOC_ESCALATE_HIGH_MINUTES: ${SOC_ESCALATE_HIGH_MINUTES:-60}
+      # Which AI investigation outcomes are announced on the alert topic. Empty: none.
+      SOC_AI_NOTIFY: ${SOC_AI_NOTIFY:-completed,failed}
       # Empty: no AI investigation is requested automatically. Example: "critical,high".
       SOC_AI_AUTO_SEVERITIES: ${SOC_AI_AUTO_SEVERITIES:-}
       SOC_AI_AUTO_DAILY_LIMIT: ${SOC_AI_AUTO_DAILY_LIMIT:-100}
@@ -285,6 +297,82 @@ services:
     cpu_shares: 256
     mem_limit: 512m
     stop_grace_period: 30s
+    healthcheck: *worker-health
+
+  # --- Milestone 8 -----------------------------------------------------------------------------
+  # Scheduled and on-demand reports (PDF, CSV, Excel) into the reports bucket.
+  report-worker:
+    <<: *hardened
+    profiles: ["reports"] # start after the bucket and queue exist: docker compose --profile reports up -d report-worker
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.reports.worker"]
+    user: "2006:2006" # soc-report
+    environment:
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_report
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_HEALTH_PORT: "9106"
+      SOC_REPORT_BUCKET: ${SOC_REPORT_BUCKET:-}
+      # Scheduler ticks. Empty: the worker checks schedules on its own timer every 5 minutes instead.
+      SOC_REPORT_QUEUE_URL: ${SOC_REPORT_QUEUE_URL:-}
+      # Calendar used for "yesterday", "last week" and "last month" in reports.
+      SOC_REPORT_TIMEZONE: ${SOC_REPORT_TIMEZONE:-Asia/Kolkata}
+      # Daily event counts are copied from the search store. Empty: reports state "no statistics".
+      SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}
+      SOC_EVENT_RETENTION_DAYS: ${SOC_EVENT_RETENTION_DAYS:-7}
+      # Archive health section. Empty: the section says it is not available.
+      SOC_FIREHOSE_STREAM: ${SOC_FIREHOSE_STREAM:-}
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Reports
+    volumes:
+      - /run/soc/creds/report-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+    networks: [aws-egress]
+    cpus: 1.0
+    cpu_shares: 256
+    mem_limit: 1g
+    stop_grace_period: 60s
+    healthcheck: *worker-health
+
+  # Host, application and platform gauges to CloudWatch (namespace SOC/Platform). Sends no alerts
+  # itself: CloudWatch alarms on these metrics notify the operations topic.
+  health-worker:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/workers:${SOC_IMAGE_TAG}
+    command: ["soc_workers.health.worker"]
+    user: "2007:2007" # soc-health
+    environment:
+      AWS_REGION: ${AWS_REGION}
+      SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
+      SOC_DB_HOST: ${SOC_DB_HOST}
+      SOC_DB_NAME: ${SOC_DB_NAME:-soc}
+      SOC_DB_USER: soc_health
+      SOC_DB_AUTH: iam
+      SOC_DB_SSLMODE: verify-full
+      SOC_DB_SSLROOTCERT: /etc/soc/rds/global-bundle.pem
+      SOC_HEALTH_HOST: 0.0.0.0
+      SOC_HEALTH_PORT: "9107"
+      SOC_HEALTH_API_URL: http://backend:8000/api/v1/health
+      SOC_HEALTH_FRONTEND_URL: http://frontend:8080/healthz
+      # Any directory on a volume reports that volume's usage. Both are mounted read-only.
+      SOC_HEALTH_ROOT_PATH: /probe/root
+      SOC_HEALTH_DATA_PATH: /probe/data
+      SOC_CLOUDWATCH_NAMESPACE: SOC/Platform
+    volumes:
+      - /run/soc/creds/health-worker:/run/creds:ro
+      - /etc/soc/rds:/etc/soc/rds:ro
+      - /etc/soc/health-probe:/probe/root:ro # empty directory on the root volume
+      - /var/lib/soc/appdata/health-probe:/probe/data:ro # empty directory on the application data volume
+    networks: [app, aws-egress]
+    cpus: 0.25
+    cpu_shares: 128
+    mem_limit: 256m
+    stop_grace_period: 15s
     healthcheck: *worker-health
 
   # One-shot OpenSearch set-up (index template, 7-day retention, access roles):

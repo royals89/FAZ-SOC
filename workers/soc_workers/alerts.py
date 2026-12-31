@@ -34,10 +34,13 @@ class EscalationPolicy:
 
 class AlertDispatcher:
     def __init__(self, factory: sessionmaker, sns, *, escalation: EscalationPolicy | None = None,
-                 public_base_url: str | None = None, now=lambda: datetime.now(timezone.utc)) -> None:
+                 public_base_url: str | None = None, now=lambda: datetime.now(timezone.utc),
+                 ai_topic_arn: str | None = None, ai_events: frozenset[str] = frozenset({"completed", "failed"})) -> None:
         self.factory, self.sns, self.escalation = factory, sns, escalation or EscalationPolicy()
         self.public_base_url, self._now = public_base_url, now
-        self.stats = {"alerts_sent": 0, "alerts_failed_attempts": 0, "alerts_abandoned": 0, "escalations_queued": 0}
+        self.ai_topic_arn, self.ai_events = ai_topic_arn, ai_events
+        self.stats = {"alerts_sent": 0, "alerts_failed_attempts": 0, "alerts_abandoned": 0, "escalations_queued": 0,
+                      "ai_notifications_queued": 0}
 
     def dispatch_once(self, limit: int = 20) -> int:
         """Send due notifications. Returns how many were sent."""
@@ -103,4 +106,42 @@ class AlertDispatcher:
                     ).on_conflict_do_nothing(index_elements=["channel", "dedup_key"]).returning(NotificationRecord.id))
                     queued += len(res.all())
         self.stats["escalations_queued"] += queued
+        return queued
+
+    def notify_ai_once(self) -> int:
+        """Queue one notification for each AI investigation that finished in the last day: 'completed', or
+        'failed' (which includes timed out). The model's free text is not put in the message."""
+        if not self.ai_topic_arn or not self.ai_events:
+            return 0
+        statuses = [s for s, kind in (("completed", "completed"), ("failed", "failed"), ("timed_out", "failed"))
+                    if kind in self.ai_events]
+        queued = 0
+        with self.factory() as db, db.begin():
+            rows = db.execute(text("""
+                SELECT a.id, a.status, a.trigger, a.completed_at, a.output #>> '{submission,assessment}' AS assessment,
+                       a.output #>> '{submission,confidence}' AS confidence, i.id AS incident_id, i.reference, i.severity
+                FROM ai_investigations a JOIN incidents i ON i.id = a.incident_id
+                WHERE a.status = ANY(:statuses) AND a.completed_at > :since
+                  AND NOT EXISTS (SELECT 1 FROM notification_records n
+                                  WHERE n.channel = 'sns' AND n.dedup_key = 'ai|' || a.id::text)
+                ORDER BY a.completed_at LIMIT 100"""),
+                {"statuses": statuses, "since": self._now() - timedelta(days=1)}).all()
+            for r in rows:
+                ok = r.status == "completed"
+                event_type = "ai_investigation_completed" if ok else "ai_investigation_failed"
+                payload = {"event_type": event_type, "incident": r.reference, "severity": r.severity, "status": r.status,
+                           "trigger": r.trigger, "finished_at": r.completed_at.isoformat()}
+                if ok:
+                    payload.update({"assessment": r.assessment, "confidence": r.confidence,
+                                    "note": "AI assessment for analyst review; it does not change the incident."})
+                if self.public_base_url:
+                    payload["link"] = f"{self.public_base_url}/incidents/{r.incident_id}"
+                subject = (f"[SOC][AI] {r.reference} investigation completed" if ok
+                           else f"[SOC][AI][FAILED] {r.reference} investigation {r.status.replace('_', ' ')}")
+                res = db.execute(insert(NotificationRecord).values(
+                    incident_id=r.incident_id, channel="sns", target=self.ai_topic_arn, dedup_key=f"ai|{r.id}",
+                    event_type=event_type, payload=payload, subject=subject[:100],
+                ).on_conflict_do_nothing(index_elements=["channel", "dedup_key"]).returning(NotificationRecord.id))
+                queued += len(res.all())
+        self.stats["ai_notifications_queued"] += queued
         return queued

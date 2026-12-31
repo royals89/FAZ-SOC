@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { api } from "../api/client";
-import type { HealthDetails, PipelineHealth } from "../api/types";
+import { api, ApiError } from "../api/client";
+import type { HealthDetails, MetricState, PipelineHealth, PlatformMetric, PlatformMetrics } from "../api/types";
 import { HealthBadge } from "../components/domain";
 import { Badge, Button, Card, EmptyState, ErrorState, Mono, PageHeader, Spinner } from "../components/ui";
-import { ago, dateTime, duration, num, title } from "../lib/format";
+import { ago, dateTime, duration, metricValue, num, title } from "../lib/format";
 
 function Component({ name, badge, children }: { name: string; badge: ReactNode; children: ReactNode }) {
   return (
@@ -20,14 +20,51 @@ const Counts = ({ data, empty }: { data: Record<string, number>; empty: string }
     <ul className="flex flex-col gap-1.5 text-sm">{Object.entries(data).sort((a, b) => b[1] - a[1]).map(([k, n]) => <li key={k} className="flex justify-between gap-3"><span className="min-w-0 truncate text-ink-2">{title(k.replace(":", ": "))}</span><span className="tnum font-medium">{num(n)}</span></li>)}</ul>
   );
 
-// Components whose metrics live in CloudWatch. The API has no CloudWatch access yet, so the
-// page names them instead of showing a status it cannot know.
+// Infrastructure metrics come from CloudWatch through the API. Until the API is given the resource
+// names (SOC_MONITORED_RESOURCES) the page names the groups instead of showing a status it cannot know.
 const NOT_CONNECTED = [
-  ["Collector", "Listener status, accepted and rejected connections"], ["Collector spool", "Spool depth and oldest spooled record"],
-  ["Incoming events per second", "Collector receive rate"], ["Kinesis stream", "Incoming records, iterator age, throttling"],
-  ["Firehose", "Delivery success and freshness"], ["S3 archive delivery", "Objects written, delivery errors"],
-  ["SQS queue", "Queue depth and dead-letter queue"], ["EC2 host", "CPU, memory, disk and network"],
+  ["Collector", "Events published, time since last publish, spool use"], ["Kinesis", "Incoming records, throttling, consumer lag"],
+  ["S3 archive", "Firehose delivery success and delay"], ["Queues", "AI and report queue depth and age"],
+  ["Host", "EC2 CPU, memory and volume use"], ["Database", "RDS CPU, storage and connections"],
+  ["Search", "OpenSearch status and storage"], ["Application", "API and web interface reachability, sign-in failures"],
 ];
+const STATE: Record<MetricState, { tone: "good" | "warning" | "critical" | "neutral"; label: string }> = {
+  ok: { tone: "good", label: "OK" }, info: { tone: "neutral", label: "Reported" }, warning: { tone: "warning", label: "Warning" },
+  critical: { tone: "critical", label: "Critical" }, no_data: { tone: "neutral", label: "No data" }, not_configured: { tone: "neutral", label: "Not configured" },
+};
+const limit = (m: PlatformMetric) => {
+  const parts = [m.warn !== null && `warning ${m.lower_is_worse ? "below" : "at"} ${metricValue(m.warn, m.unit)}`, m.crit !== null && m.crit !== m.warn && `critical ${m.lower_is_worse ? "below" : "at"} ${metricValue(m.crit, m.unit)}`].filter(Boolean);
+  return parts.length ? parts.join(", ") : "no threshold";
+};
+
+function Infrastructure() {
+  const q = useQuery({ queryKey: ["health", "metrics"], queryFn: () => api<PlatformMetrics>("/health/metrics"), refetchInterval: 60_000, retry: false });
+  const notConfigured = q.error instanceof ApiError && q.error.code === "metrics_not_configured";
+  if (q.isPending) return <Card title="Infrastructure metrics" className="mt-3"><Spinner /></Card>;
+  if (notConfigured) return (
+    <Card title="Infrastructure metrics are not connected" subtitle="The API has not been given the AWS resource names to read from CloudWatch, so no status is shown for these." className="mt-3">
+      <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{NOT_CONNECTED.map(([name, what]) => (
+        <li key={name} className="rounded-lg border border-dashed border-line-strong bg-sunken px-3 py-2"><p className="flex items-center justify-between gap-2 text-sm font-medium">{name}<Badge tone="neutral">No data</Badge></p><p className="text-xs text-ink-2">{what}</p></li>))}</ul>
+    </Card>);
+  if (q.isError) return <Card title="Infrastructure metrics" className="mt-3"><ErrorState error={q.error} retry={() => void q.refetch()} /></Card>;
+  const groups = new Map<string, PlatformMetric[]>();
+  for (const m of q.data.metrics) groups.set(m.group, [...(groups.get(m.group) ?? []), m]);
+  return (
+    <Card title="Infrastructure metrics" subtitle={`From Amazon CloudWatch, ${q.data.period_seconds / 60}-minute values, read ${ago(q.data.generated_at)}. A metric with no recent data point is shown as "No data", never as its last value.`} className="mt-3" pad={false}>
+      <div className="scroll-thin overflow-x-auto"><table className="w-full text-sm">
+        <caption className="sr-only">Infrastructure metrics by component</caption>
+        <thead><tr className="border-b border-line text-left text-xs text-ink-2"><th className="px-4 py-2 font-medium">Component</th><th className="px-3 py-2 font-medium">Metric</th><th className="px-3 py-2 text-right font-medium">Value</th><th className="px-3 py-2 font-medium">State</th><th className="px-4 py-2 font-medium">Thresholds</th></tr></thead>
+        <tbody>{[...groups.entries()].flatMap(([group, items]) => items.map((m, i) => (
+          <tr key={m.key} className="border-b border-line last:border-0">
+            <td className="whitespace-nowrap px-4 py-2 font-medium">{i === 0 ? group : <span className="sr-only">{group}</span>}</td>
+            <td className="px-3 py-2 text-ink-2">{m.label}</td>
+            <td className="tnum whitespace-nowrap px-3 py-2 text-right font-medium" title={m.at ? dateTime(m.at) : undefined}>{metricValue(m.value, m.unit)}</td>
+            <td className="px-3 py-2"><Badge tone={STATE[m.state].tone}>{STATE[m.state].label}</Badge></td>
+            <td className="whitespace-nowrap px-4 py-2 text-xs text-ink-3">{m.state === "not_configured" ? "resource name not set" : limit(m)}</td>
+          </tr>)))}</tbody>
+      </table></div>
+    </Card>);
+}
 
 export default function Health() {
   const details = useQuery({ queryKey: ["health", "details"], queryFn: () => api<HealthDetails>("/health/details"), refetchInterval: 15_000 });
@@ -51,7 +88,10 @@ export default function Health() {
           {ai.detail}{ai.queued !== undefined && <> · {num(ai.queued)} queued, {num(ai.running ?? 0)} running{ai.oldest_queued_seconds ? `, oldest waiting ${duration(ai.oldest_queued_seconds)}` : ""}</>}
           {ai.last_completed_at && <> · last completed {ago(ai.last_completed_at)}</>}
         </Component>
-        <Component name="Report worker" badge={<Badge tone="neutral">Not implemented</Badge>}>Arrives in Milestone 8</Component>
+        <Component name="Report worker" badge={h.report_worker.heartbeat_age_seconds === undefined && !h.report_worker.ok ? <Badge tone="neutral">Not running</Badge> : <HealthBadge ok={h.report_worker.ok} okLabel="Running" badLabel="Not running" />}>
+          {h.report_worker.detail}{h.report_worker.queued !== undefined && <> · {num(h.report_worker.queued)} waiting, {num(h.report_worker.failed_24h ?? 0)} failed in 24h</>}
+          {h.report_worker.last_completed_at && <> · last report {ago(h.report_worker.last_completed_at)}</>}
+        </Component>
       </div>
 
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
@@ -89,10 +129,7 @@ export default function Health() {
         )}
       </Card>
 
-      <Card title="Not connected to this page" subtitle="These metrics exist in CloudWatch once the infrastructure is deployed. The API does not read CloudWatch yet (Milestone 8), so no status is shown." className="mt-3">
-        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{NOT_CONNECTED.map(([name, what]) => (
-          <li key={name} className="rounded-lg border border-dashed border-line-strong bg-sunken px-3 py-2"><p className="flex items-center justify-between gap-2 text-sm font-medium">{name}<Badge tone="neutral">No data</Badge></p><p className="text-xs text-ink-2">{what}</p></li>))}</ul>
-      </Card>
+      <Infrastructure />
     </>
   );
 }

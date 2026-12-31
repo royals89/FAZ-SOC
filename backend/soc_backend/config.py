@@ -138,6 +138,10 @@ class Settings:
     aws_region: str = "ap-south-1"
     ai_enabled: bool = False                  # true once the AI worker and agent runtime are deployed
     ai_daily_limit: int = 200                 # investigations (any trigger) per UTC day; a cost guard
+    reports_enabled: bool = False             # true once the report worker is deployed
+    report_bucket: str | None = None          # S3 bucket the report worker writes to; the API reads downloads from it
+    report_local_dir: str | None = None       # development only: reports in a local directory instead of S3
+    monitored_resources: str | None = None    # JSON: AWS resource names for the Health page (see platform_metrics.py)
     demo_data: bool = False                   # the database holds synthetic DEMO DATA; the interface says so on every page
 
     @property
@@ -171,4 +175,6 @@ class Settings:
             opensearch_endpoint=_env("SOC_OPENSEARCH_ENDPOINT"), opensearch_auth=_env("SOC_OPENSEARCH_AUTH", "sigv4"),
             aws_region=_env("AWS_REGION", "ap-south-1"),
             ai_enabled=_bool("SOC_AI_ENABLED", False), ai_daily_limit=_int("SOC_AI_DAILY_LIMIT", 200),
+            reports_enabled=_bool("SOC_REPORTS_ENABLED", False), report_bucket=_env("SOC_REPORT_BUCKET"),
+            report_local_dir=_env("SOC_REPORT_LOCAL_DIR"), monitored_resources=_env("SOC_MONITORED_RESOURCES"),
             demo_data=_bool("SOC_DEMO_DATA", False))

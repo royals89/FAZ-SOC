@@ -12,9 +12,9 @@ constraints so new values need only a migration, not a type change.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer,
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer,
                         MetaData, Numeric, String, Text, UniqueConstraint, func, text)
 from sqlalchemy.dialects.postgresql import INET, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -456,6 +456,7 @@ class ReportSchedule(Base):
     parameters: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     created_by: Mapped[uuid.UUID | None] = fk("users.id", nullable=True, ondelete="SET NULL", index=False)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))   # last occurrence turned into a report
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
 
@@ -465,6 +466,9 @@ class Report(Base):
     __table_args__ = (
         CheckConstraint("format IN ('pdf', 'csv', 'xlsx')", name="format"),
         CheckConstraint(_in("status", REPORT_STATUSES), name="status"),
+        # One report per schedule occurrence, however often the scheduler ticks.
+        Index("uq_reports_schedule_occurrence", "schedule_id", "scheduled_for", unique=True,
+              postgresql_where=text("schedule_id IS NOT NULL")),
     )
 
     id: Mapped[uuid.UUID] = pk()
@@ -475,6 +479,14 @@ class Report(Base):
     schedule_id: Mapped[uuid.UUID | None] = fk("report_schedules.id", nullable=True, ondelete="SET NULL")
     requested_by: Mapped[uuid.UUID | None] = fk("users.id", nullable=True, ondelete="SET NULL", index=False)
     storage_key: Mapped[str | None] = mapped_column(String(1024))
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    sha256: Mapped[str | None] = mapped_column(String(64))
     error: Mapped[str | None] = mapped_column(Text)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
@@ -504,6 +516,27 @@ class NotificationRecord(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = created()
     updated_at: Mapped[datetime] = updated()
+
+
+class EventDailyStat(Base):
+    """Daily event counts copied from the search store before its 7-day window closes, so weekly and
+    monthly reports have numbers. Aggregates only: no log content is stored here."""
+    __tablename__ = "event_daily_stats"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)          # calendar day in the reporting time zone
+    dimension: Mapped[str] = mapped_column(String(32), primary_key=True)
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    events: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    computed_at: Mapped[datetime] = created()
+
+
+class WorkerHeartbeat(Base):
+    """Last sign of life of a background worker that has no stream checkpoint (reports, health)."""
+    __tablename__ = "worker_heartbeats"
+
+    worker: Mapped[str] = mapped_column(String(64), primary_key=True)
+    beat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    detail: Mapped[dict | None] = mapped_column(JSONB)
 
 
 # --- Stream processing ------------------------------------------------------------------

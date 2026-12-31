@@ -14,7 +14,7 @@ REQUIRED_ENTITIES = [
     "firewall_metadata", "incidents", "incident_events", "incident_assignments", "incident_notes",
     "incident_decisions", "detection_rules", "detection_rule_versions", "detection_results", "ai_investigations",
     "ai_evidence_references", "ai_tool_calls", "reports", "report_schedules", "notification_records",
-    "audit_events", "system_configurations",
+    "audit_events", "system_configurations", "event_daily_stats", "worker_heartbeats",
 ]
 
 
@@ -134,14 +134,14 @@ def test_migration_downgrade_and_upgrade_round_trip():
                      "(SELECT count(*) FROM pg_sequences WHERE schemaname='public')")
         migrate(eng)
         with eng.connect() as c:
-            assert c.execute(text(count)).scalar() == 30
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+            assert c.execute(text(count)).scalar() == 32
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
         migrate(eng, "base", down=True)
         with eng.connect() as c:
             assert c.execute(text(count)).scalar() == 0 and c.execute(text(leftovers)).scalar() == 0
         migrate(eng)
         with eng.connect() as c:
-            assert c.execute(text(count)).scalar() == 30
+            assert c.execute(text(count)).scalar() == 32
             assert c.execute(text("SELECT count(*) FROM roles")).scalar() == 4
     finally:
         eng.dispose()
@@ -169,7 +169,7 @@ def test_runtime_role_cannot_tamper_with_audit_or_roles(engine):
         with api.begin() as c:
             c.execute(text("INSERT INTO audit_events (actor_label, action, outcome) VALUES ('api', 'ok.insert', 'success')"))
             c.execute(text("INSERT INTO sites (code, name) VALUES ('R1', 'allowed')"))
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
         forbidden = [
             "UPDATE audit_events SET action = 'x'", "DELETE FROM audit_events", "TRUNCATE audit_events",
             "ALTER TABLE audit_events DISABLE TRIGGER USER", "DROP TRIGGER trg_audit_events_immutable ON audit_events",

@@ -62,8 +62,9 @@ Expect `events` rising, `lag_ms` near zero, `handler_failures` and `dead_letters
 
 ```sql
 SELECT consumer, shard_id, sequence_number, arrival_at, updated_at FROM stream_checkpoints;
-SELECT r.rule_key, count(*) FROM detection_results d JOIN detection_rules r ON r.id = d.rule_id
- WHERE d.created_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 2 DESC;
+SELECT r.rule_key, count(*) FROM detection_results d
+  JOIN detection_rule_versions v ON v.id = d.rule_version_id JOIN detection_rules r ON r.id = v.rule_id
+ WHERE d.matched_at > now() - interval '24 hours' GROUP BY 1 ORDER BY 2 DESC;
 SELECT consumer, reason, count(*) FROM pipeline_dead_letters GROUP BY 1, 2;
 SELECT status, event_type, count(*) FROM notification_records GROUP BY 1, 2;
 ```

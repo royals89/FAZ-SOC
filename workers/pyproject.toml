@@ -5,10 +5,10 @@ description = "FAZ-SOC stream workers: deterministic detection engine, incident 
 requires-python = ">=3.11"
 # soc-backend (database models, AWS credentials, OpenSearch client) and soc-collector (FortiGate log parser)
 # are installed from this repository in the same image; see workers/Dockerfile.
-dependencies = ["PyYAML==6.0.5", "boto3==1.45.11"]
+dependencies = ["PyYAML==6.0.5", "boto3==1.45.11", "croniter==8.0.1", "openpyxl==3.1.5", "reportlab==5.2.0"]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "moto>=5"]
+test = ["pytest>=8", "moto>=5", "pypdf>=5"]
 
 [tool.setuptools.packages.find]
 include = ["soc_workers*"]

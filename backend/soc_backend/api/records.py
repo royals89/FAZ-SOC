@@ -9,12 +9,14 @@ will process. AI investigations are queued here and run by the AI worker
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -25,12 +27,15 @@ from ..deps import Principal, actor_for, DB, require
 from ..errors import ApiError, not_found
 from ..models import (AiEvidenceReference, AiInvestigation, AiToolCall, AuditEvent, DetectionResult, DetectionRule,
                       DetectionRuleVersion, Incident, Report, ReportSchedule)
+from ..reports import FORMATS, REPORT_TYPES, BadReportRequest, validate_parameters
+from ..reportstore import ReportFileMissing
 from ..pagination import Page, PageParams, paginate
 from ..schemas import In, Out, Str255
 from .inventory import apply_changes, conflict
 
 detections = APIRouter(prefix="/detections", tags=["detections"])
 ai = APIRouter(prefix="/ai/investigations", tags=["ai"])
+MAX_WAITING_REPORTS = 20
 reports = APIRouter(prefix="/reports", tags=["reports"])
 audit_router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -287,6 +292,19 @@ class ReportOut(Out):
     error: str | None
     completed_at: datetime | None
     created_at: datetime
+    attempts: int
+    period_start: datetime | None
+    period_end: datetime | None
+    scheduled_for: datetime | None
+    size_bytes: int | None
+    sha256: str | None
+    downloadable: bool = False
+
+
+class ReportTypeOut(Out):
+    key: str
+    title: str
+    period: str
 
 
 class ScheduleOut(Out):
@@ -298,6 +316,7 @@ class ScheduleOut(Out):
     timezone: str
     parameters: dict
     enabled: bool
+    last_run_at: datetime | None
     updated_at: datetime
 
 
@@ -337,16 +356,54 @@ class ReportRequest(In):
     parameters: dict = {}
 
 
+def _report_out(r: Report) -> ReportOut:
+    out = ReportOut.model_validate(r)
+    out.downloadable = r.status == "completed" and bool(r.storage_key)
+    return out
+
+
+def _check_report(report_type: str, parameters: dict) -> dict:
+    try:
+        return validate_parameters(report_type, parameters)
+    except BadReportRequest as e:
+        raise ApiError(422, "invalid_report", str(e)) from e
+
+
+def _check_timezone(name: str) -> None:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise ApiError(422, "invalid_timezone", f"Unknown time zone {name!r}") from e
+
+
 @reports.get("", response_model=Page[ReportOut], summary="List reports")
 def list_reports(page: PageParams = Depends(), p: Principal = Depends(require("report.read")),
                  db: Session = DB):
     rows, total = paginate(db, select(Report).order_by(Report.created_at.desc(), Report.id), page)
-    return Page(items=rows, total=total, limit=page.limit, offset=page.offset)
+    return Page(items=[_report_out(r) for r in rows], total=total, limit=page.limit, offset=page.offset)
 
 
-@reports.post("", status_code=202, summary="Request a report (not available until the report worker exists)")
-def request_report(body: ReportRequest, p: Principal = Depends(require("report.manage"))):
-    raise ApiError(503, "report_worker_not_configured", "Report generation is not implemented yet")
+@reports.get("/types", response_model=list[ReportTypeOut], summary="Report types the worker can produce")
+def report_types(p: Principal = Depends(require("report.read"))):
+    return list(REPORT_TYPES.values())
+
+
+@reports.post("", status_code=202, response_model=ReportOut, summary="Request a report")
+def request_report(body: ReportRequest, request: Request, p: Principal = Depends(require("report.manage")),
+                   db: Session = DB):
+    if not request.app.state.settings.reports_enabled:
+        raise ApiError(503, "report_worker_not_configured", "Report generation is not enabled in this environment")
+    params = _check_report(body.report_type, body.parameters)
+    waiting = db.scalar(select(func.count()).select_from(Report).where(Report.status.in_(("queued", "running"))))
+    if waiting >= MAX_WAITING_REPORTS:
+        raise ApiError(429, "too_many_reports", "Too many reports are already waiting; try again when they finish")
+    r = Report(report_type=body.report_type, format=body.format, parameters=params, requested_by=p.user.id)
+    db.add(r)
+    db.flush()
+    audit.record(db, actor_for(request, p), "report.request", resource_type="report", resource_id=r.id,
+                 details={"report_type": r.report_type, "format": r.format, "parameters": params})
+    db.commit()
+    return _report_out(r)
 
 
 @reports.get("/schedules", response_model=list[ScheduleOut], summary="List report schedules")
@@ -358,7 +415,9 @@ def list_schedules(p: Principal = Depends(require("report.read")), db: Session =
               summary="Create a report schedule (stored only; nothing runs schedules until the report worker exists)")
 def create_schedule(body: ScheduleCreate, request: Request, p: Principal = Depends(require("report.manage")),
                     db: Session = DB):
-    s = ReportSchedule(**body.model_dump(), created_by=p.user.id)
+    params = _check_report(body.report_type, body.parameters)
+    _check_timezone(body.timezone)
+    s = ReportSchedule(**{**body.model_dump(), "parameters": params}, created_by=p.user.id)
     db.add(s)
     try:
         db.flush()
@@ -376,6 +435,10 @@ def update_schedule(schedule_id: uuid.UUID, body: ScheduleUpdate, request: Reque
     s = db.get(ReportSchedule, schedule_id, with_for_update=True)
     if s is None:
         raise not_found("schedule")
+    if body.parameters is not None:
+        body.parameters = _check_report(s.report_type, body.parameters)
+    if body.timezone is not None:
+        _check_timezone(body.timezone)
     changes = apply_changes(s, body)
     if changes:
         audit.record(db, actor_for(request, p), "report.schedule.update", resource_type="report_schedule",
@@ -401,7 +464,39 @@ def get_report(report_id: uuid.UUID, p: Principal = Depends(require("report.read
     r = db.get(Report, report_id)
     if r is None:
         raise not_found("report")
-    return r
+    return _report_out(r)
+
+
+@reports.get("/{report_id}/download", summary="Download a completed report file")
+def download_report(report_id: uuid.UUID, request: Request, p: Principal = Depends(require("report.read")),
+                    db: Session = DB):
+    r = db.get(Report, report_id)
+    if r is None:
+        raise not_found("report")
+    store = request.app.state.report_store
+    if store is None:
+        raise ApiError(503, "report_store_not_configured", "Report storage is not configured in this environment")
+    if r.status != "completed" or not r.storage_key:
+        raise ApiError(409, "report_not_ready", f"This report is {r.status}; there is no file to download")
+    try:
+        data = store.get(r.storage_key)
+    except ReportFileMissing as e:
+        raise ApiError(404, "report_file_missing", "The report file is no longer in storage") from e
+    except Exception as e:
+        request.app.state.log.error("report download failed: %s", type(e).__name__)
+        raise ApiError(503, "report_store_unavailable", "Report storage could not be read") from e
+    if r.sha256 and hashlib.sha256(data).hexdigest() != r.sha256:
+        audit.record(db, actor_for(request, p), "report.download", resource_type="report", resource_id=r.id,
+                     outcome="failure", details={"reason": "checksum mismatch"})
+        db.commit()
+        raise ApiError(500, "report_integrity", "The stored file does not match its recorded checksum")
+    audit.record(db, actor_for(request, p), "report.download", resource_type="report", resource_id=r.id,
+                 details={"report_type": r.report_type, "format": r.format, "sha256": r.sha256})
+    db.commit()
+    day = (r.period_end or r.created_at).strftime("%Y%m%d")
+    return Response(content=data, media_type=FORMATS[r.format], headers={
+        "Content-Disposition": f'attachment; filename="{r.report_type}_{day}_{str(r.id)[:8]}.{r.format}"',
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 # --- Audit trail ----------------------------------------------------------------------------------

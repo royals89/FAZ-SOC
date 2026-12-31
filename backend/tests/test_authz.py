@@ -74,7 +74,7 @@ MATRIX = [
     ("POST", "/admin/fortianalyzers", {"faz_id": "faz-x", "name": "x"}, {"admin"}),
     ("PUT", "/admin/config/ui.banner", {"value": {"text": "hi"}}, {"admin"}),
     ("POST", "/incidents", {"title": "t", "severity": "low"}, {"lead", "analyst"}),
-    ("POST", "/reports/schedules", {"name": "weekly", "report_type": "incident_summary", "format": "pdf",
+    ("POST", "/reports/schedules", {"name": "weekly", "report_type": "weekly_soc", "format": "pdf",
                                     "cron_expression": "0 6 * * 1"}, {"admin", "lead"}),
 ]
 

@@ -18,7 +18,7 @@ from ..models import Incident
 from ..security import sessions
 
 router = APIRouter(tags=["system"])
-EXPECTED_SCHEMA_REVISION = "0004"
+EXPECTED_SCHEMA_REVISION = "0005"
 
 
 def _db_status(request: Request) -> dict:
@@ -59,6 +59,39 @@ def _ai_status(request: Request) -> dict:
             "last_completed_at": last_done.isoformat() if last_done else None}
 
 
+def _report_status(request: Request) -> dict:
+    """The report worker writes a heartbeat at every scheduler tick (every 5 minutes)."""
+    if not request.app.state.settings.reports_enabled:
+        return {"ok": False, "detail": "not enabled (SOC_REPORTS_ENABLED is not set)"}
+    try:
+        with request.app.state.session_factory() as db:
+            age, queued, failed_24h, last_done = db.execute(text(
+                "SELECT (SELECT EXTRACT(EPOCH FROM now() - beat_at) FROM worker_heartbeats WHERE worker = 'report-worker'), "
+                "count(*) FILTER (WHERE status IN ('queued', 'running')), "
+                "count(*) FILTER (WHERE status = 'failed' AND completed_at > now() - interval '24 hours'), "
+                "max(completed_at) FILTER (WHERE status = 'completed') FROM reports")).one()
+    except Exception:
+        return {"ok": False, "detail": "report state unavailable"}
+    if age is None:
+        return {"ok": False, "detail": "the report worker has never reported in"}
+    ok = age < 1200
+    return {"ok": ok, "detail": "ok" if ok else "no heartbeat from the report worker for over 20 minutes",
+            "heartbeat_age_seconds": int(age), "queued": queued, "failed_24h": failed_24h,
+            "last_completed_at": last_done.isoformat() if last_done else None}
+
+
+@router.get("/health/metrics", summary="Infrastructure metrics from CloudWatch")
+async def health_metrics(request: Request, p: Principal = Depends(require("dashboard.read"))):
+    source = request.app.state.platform_metrics
+    if source is None:
+        raise ApiError(503, "metrics_not_configured", "Infrastructure metrics are not configured (SOC_MONITORED_RESOURCES)")
+    try:
+        return await run_in_threadpool(source.snapshot)
+    except Exception as e:
+        request.app.state.log.warning("CloudWatch read failed: %s", type(e).__name__)
+        raise ApiError(503, "metrics_unavailable", "CloudWatch could not be read") from e
+
+
 @router.get("/health/details", summary="Component status")
 def health_details(request: Request, p: Principal = Depends(require("dashboard.read"))):
     app_state = request.app.state
@@ -69,7 +102,7 @@ def health_details(request: Request, p: Principal = Depends(require("dashboard.r
         "identity_provider": {"configured": app_state.oidc is not None},
         "event_store": {"ok": ev_ok, "detail": ev_detail},
         "ai_investigation": _ai_status(request),
-        "report_worker": {"ok": False, "detail": "not implemented"},
+        "report_worker": _report_status(request),
         "stream_clients": app_state.stream_clients,
     }
 

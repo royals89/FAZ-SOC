@@ -63,6 +63,11 @@ module "kms" {
     opensearch = { description = "SOC OpenSearch domain" }
     secrets    = { description = "SOC Secrets Manager secrets" }
     ecr        = { description = "SOC container images" }
+    # Separate key: CloudWatch alarms must be able to use it, and they have no business with the data key.
+    ops = {
+      description        = "SOC operations alarm topic"
+      service_principals = ["cloudwatch.amazonaws.com"]
+    }
     logs = {
       description        = "SOC CloudWatch Logs"
       service_principals = ["logs.${var.aws_region}.amazonaws.com"]
@@ -122,8 +127,9 @@ data "aws_iam_policy_document" "collector_publisher" {
 #   soc_worker    stream workers: detections, incidents, checkpoints (no users, sessions or configuration)
 data "aws_iam_policy_document" "db_connect" {
   for_each = {
-    backend   = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker",
-    ai-worker = "soc_ai", ai-agent = "soc_ai_reader",
+    backend       = "soc_api", db-migrator = "soc_migrator", worker = "soc_worker",
+    ai-worker     = "soc_ai", ai-agent = "soc_ai_reader",
+    report-worker = "soc_report", health-worker = "soc_health",
   }
 
   statement {
@@ -239,6 +245,30 @@ data "aws_iam_policy_document" "backend" {
     actions   = ["es:ESHttpPost"]
     resources = ["${local.opensearch_domain_arn}/soc-events-*/_search"]
   }
+
+  statement {
+    sid       = "DownloadReports"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.reports_bucket_arn}/reports/*"]
+  }
+
+  statement {
+    sid       = "DecryptReports"
+    actions   = ["kms:Decrypt"]
+    resources = [module.kms.key_arns["data"]]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.aws_region}.amazonaws.com"]
+    }
+  }
+
+  # CloudWatch has no resource-level permissions for reading metrics.
+  statement {
+    sid       = "ReadMetricsForHealthPage"
+    actions   = ["cloudwatch:GetMetricData"]
+    resources = ["*"]
+  }
 }
 
 data "aws_iam_policy_document" "opensearch_admin" {
@@ -246,6 +276,81 @@ data "aws_iam_policy_document" "opensearch_admin" {
     sid       = "AdministerSearchDomainOverHttp"
     actions   = ["es:ESHttp*"]
     resources = ["${local.opensearch_domain_arn}/*"]
+  }
+}
+
+# --- Milestone 8: reports and monitoring ------------------------------------------------------
+locals {
+  reports_bucket_name = "${local.name_prefix}-reports-${local.account_id}"
+  reports_bucket_arn  = "arn:${local.partition}:s3:::${local.reports_bucket_name}"
+  report_queue_name   = "report-ticks"
+  report_queue_arn    = "arn:${local.partition}:sqs:${var.aws_region}:${local.account_id}:${local.name_prefix}-${local.report_queue_name}"
+  firehose_name       = "${local.name_prefix}-raw-archive"
+}
+
+data "aws_iam_policy_document" "report_worker" {
+  source_policy_documents = [data.aws_iam_policy_document.db_connect["report-worker"].json]
+
+  statement {
+    sid       = "StoreReports"
+    actions   = ["s3:PutObject", "s3:GetObject"]
+    resources = ["${local.reports_bucket_arn}/reports/*"]
+  }
+
+  statement {
+    sid       = "EncryptReports"
+    actions   = ["kms:GenerateDataKey", "kms:Decrypt"]
+    resources = [module.kms.key_arns["data"]]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["s3.${var.aws_region}.amazonaws.com", "sqs.${var.aws_region}.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "SchedulerTicks"
+    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+    resources = [local.report_queue_arn]
+  }
+
+  # Aggregations only; the worker copies daily counts, never events.
+  statement {
+    sid       = "DailyEventStatistics"
+    actions   = ["es:ESHttpPost"]
+    resources = ["${local.opensearch_domain_arn}/soc-events-*/_search"]
+  }
+
+  statement {
+    sid       = "ArchiveDeliveryFigures"
+    actions   = ["cloudwatch:GetMetricData"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "ReportMetrics"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["SOC/Reports"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "health_worker" {
+  source_policy_documents = [data.aws_iam_policy_document.db_connect["health-worker"].json]
+
+  statement {
+    sid       = "PlatformMetrics"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["SOC/Platform"]
+    }
   }
 }
 
@@ -410,6 +515,14 @@ module "iam" {
       description = "AI queue worker: investigation queue, invoke the agent runtime, PostgreSQL as soc_ai"
       policy_json = data.aws_iam_policy_document.ai_worker.json
     }
+    report-worker = {
+      description = "Report worker: write report files, read scheduler ticks, daily event counts, PostgreSQL as soc_report"
+      policy_json = data.aws_iam_policy_document.report_worker.json
+    }
+    health-worker = {
+      description = "Health worker: publish platform gauges to one CloudWatch namespace, PostgreSQL as soc_health"
+      policy_json = data.aws_iam_policy_document.health_worker.json
+    }
   }
 }
 
@@ -505,6 +618,14 @@ module "s3" {
       kms_key_arn = module.kms.key_arns["data"]
       expire_days = 30
     }
+    # Generated reports. Versioned; kept for var.report_retention_days.
+    reports = {
+      name                   = local.reports_bucket_name
+      kms_key_arn            = module.kms.key_arns["data"]
+      versioning             = true
+      expire_days            = var.report_retention_days
+      noncurrent_expire_days = 30
+    }
     # SSE-S3: written by the S3 log delivery service. Contains request metadata, not log content.
     access_logs = {
       name        = local.bucket_names.access_logs
@@ -516,7 +637,7 @@ module "s3" {
 module "firehose" {
   source = "../../modules/firehose"
 
-  name                       = "${local.name_prefix}-raw-archive"
+  name                       = local.firehose_name
   kinesis_stream_arn         = module.kinesis.stream_arn
   stream_kms_key_arn         = module.kms.key_arns["data"]
   bucket_arn                 = module.s3.bucket_arns["raw"]
@@ -591,6 +712,7 @@ module "opensearch" {
   client_role_arns = [
     module.iam.function_role_arns["opensearch-indexer"],
     module.iam.function_role_arns["backend"],
+    module.iam.function_role_arns["report-worker"],
     module.ai_runtime.role_arn,
   ]
 
@@ -624,7 +746,7 @@ module "ai_queue" {
   kms_key_arn                = module.kms.key_arns["data"]
   visibility_timeout_seconds = local.ai_queue_visibility_seconds
   max_receive_count          = 5
-  alarm_topic_arns           = var.ai_alarm_topic_arns
+  alarm_topic_arns           = concat(var.ai_alarm_topic_arns, [module.ops_sns.topic_arns["operations"]])
 }
 
 # The execution role and security group are always created (no running cost). The runtime itself
@@ -662,4 +784,96 @@ module "ai_runtime" {
     SOC_AI_GUARDRAIL_ID      = var.ai_guardrail_id
     SOC_AI_GUARDRAIL_VERSION = var.ai_guardrail_version
   }, var.ai_runtime_extra_environment)
+}
+
+# --- Milestone 8: reports and monitoring ------------------------------------------------------
+# Operational alarms go to their own topic: the people who fix a full disk are not necessarily the
+# analysts who receive incident alerts.
+module "ops_sns" {
+  source = "../../modules/sns"
+
+  name_prefix                  = local.name_prefix
+  kms_key_arn                  = module.kms.key_arns["ops"]
+  publisher_service_principals = ["cloudwatch.amazonaws.com"]
+
+  topics = {
+    operations = { display_name = "SOC platform operations", subscriptions = var.operations_subscriptions }
+  }
+}
+
+module "report_queue" {
+  source = "../../modules/sqs"
+
+  name_prefix                = local.name_prefix
+  name                       = local.report_queue_name
+  kms_key_arn                = module.kms.key_arns["data"]
+  visibility_timeout_seconds = 120
+  message_retention_seconds  = 3600 # a tick older than an hour has been superseded many times
+  max_receive_count          = 5
+  backlog_age_alarm_seconds  = 1200
+  alarm_topic_arns           = [module.ops_sns.topic_arns["operations"]]
+}
+
+module "report_scheduler" {
+  source = "../../modules/report-scheduler"
+
+  name_prefix       = local.name_prefix
+  queue_arn         = module.report_queue.queue_arn
+  queue_kms_key_arn = module.kms.key_arns["data"]
+  interval_minutes  = var.report_tick_minutes
+  enabled           = var.report_scheduler_enabled
+}
+
+module "monitoring" {
+  source = "../../modules/monitoring"
+
+  name_prefix      = local.name_prefix
+  aws_region       = var.aws_region
+  alarm_topic_arns = [module.ops_sns.topic_arns["operations"]]
+
+  resources = {
+    ec2_instance_id   = module.host.instance_id
+    kinesis_stream    = var.kinesis_stream_name
+    firehose_stream   = local.firehose_name
+    rds_instance_id   = "${local.name_prefix}-db"
+    opensearch_domain = local.opensearch_domain_name
+    aws_account_id    = local.account_id
+    ai_queue          = "${local.name_prefix}-${local.ai_queue_name}"
+  }
+
+  thresholds = merge({
+    # Alarm when less than 15 % of the allocated database storage, or 20 % of one search node's volume, is free.
+    rds_free_storage_bytes     = floor(var.db_allocated_storage_gb * 1073741824 * 0.15)
+    opensearch_free_storage_mb = floor(var.opensearch_volume_size_gb * 1024 * 0.20)
+  }, var.alarm_threshold_overrides)
+}
+
+# A cost budget is a billing resource: it is created only when a limit has been approved and set.
+resource "aws_budgets_budget" "monthly" {
+  count = var.monthly_budget_limit_usd == null ? 0 : 1
+
+  name         = "${local.name_prefix}-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_limit_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  dynamic "cost_filter" {
+    for_each = var.budget_cost_filter_tag == null ? [] : [var.budget_cost_filter_tag]
+    content {
+      name   = "TagKeyValue"
+      values = ["user:${cost_filter.value.key}$${cost_filter.value.value}"]
+    }
+  }
+
+  dynamic "notification" {
+    for_each = length(var.budget_notification_emails) > 0 ? [[80, "ACTUAL"], [100, "ACTUAL"], [100, "FORECASTED"]] : []
+    content {
+      comparison_operator        = "GREATER_THAN"
+      threshold                  = notification.value[0]
+      threshold_type             = "PERCENTAGE"
+      notification_type          = notification.value[1]
+      subscriber_email_addresses = var.budget_notification_emails
+    }
+  }
 }

@@ -1,4 +1,4 @@
-# Workers image (detection engine, OpenSearch indexer, AI queue worker). Build from the REPOSITORY ROOT:
+# Workers image (detection engine, OpenSearch indexer, AI queue worker, report worker, health worker). Build from the REPOSITORY ROOT:
 #   docker build -f workers/Dockerfile -t <registry>/workers:<tag> .
 # STATUS: NOT BUILT in the authoring session (no Docker daemon there).
 # Before production: pin the base image by digest (FROM python:3.13-slim@sha256:...) and scan in ECR.

@@ -50,7 +50,7 @@ db-check: ## Fail if the models and the migrations have drifted (needs SOC_DATAB
 rules-test: ## Run every detection rule's own test cases (synthetic events)
 	cd workers && PYTHONPATH=.:../collector python -m soc_workers.detection.selftest ../detection-rules
 
-workers-test: ## Detection engine, stream consumer, incident/alert and indexer tests (real PostgreSQL, emulated Kinesis/SNS, OpenSearch stub)
+workers-test: ## Detection engine, stream consumer, incident/alert, indexer, report and health worker tests (real PostgreSQL, emulated Kinesis/SNS/S3, OpenSearch stub)
 	cd workers && python -m pytest -q tests
 
 ai-test: ## AI investigation: tools, agent loop, runtime contract, queue worker, DB roles (real PostgreSQL + Strands loop; FAKE model, emulated SQS, stub AgentCore). Needs: pip install -e "ai[runtime,test]"

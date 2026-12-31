@@ -115,6 +115,7 @@ def _background(stop: threading.Event, dispatcher: AlertDispatcher, interval: fl
             if time.monotonic() - last_escalation >= 60:
                 last_escalation = time.monotonic()
                 dispatcher.escalate_once()
+                dispatcher.notify_ai_once()
         except Exception:
             log.exception("alert dispatch failed; will retry")
 
@@ -160,7 +161,9 @@ def main() -> None:
 
     dispatcher = AlertDispatcher(
         factory, aws.client("sns", region_name=region, endpoint_url=env("AWS_ENDPOINT_URL_SNS")),
-        public_base_url=base_url, escalation=EscalationPolicy(
+        public_base_url=base_url, ai_topic_arn=env("SOC_ALERT_TOPIC_ARN"),
+        ai_events=frozenset(x.strip() for x in env("SOC_AI_NOTIFY", "completed,failed").split(",") if x.strip()),
+        escalation=EscalationPolicy(
             topic_arn=env("SOC_ALERT_ESCALATION_TOPIC_ARN"),
             after_minutes={"critical": int(env("SOC_ESCALATE_CRITICAL_MINUTES", "15")),
                            "high": int(env("SOC_ESCALATE_HIGH_MINUTES", "60"))}))
@@ -169,7 +172,7 @@ def main() -> None:
     if env("SOC_CLOUDWATCH_NAMESPACE"):
         cw = aws.client("cloudwatch", region_name=region, endpoint_url=env("AWS_ENDPOINT_URL_CLOUDWATCH"))
         counters = {"events", "bad_envelopes", "results", "duplicates", "incidents_created", "incidents_joined",
-                    "alerts_queued", "alerts_suppressed", "ai_queued", "ai_skipped_daily_limit", "alerts_sent", "alerts_failed_attempts", "alerts_abandoned",
+                    "alerts_queued", "alerts_suppressed", "escalations_queued", "ai_notifications_queued", "ai_queued", "ai_skipped_daily_limit", "alerts_sent", "alerts_failed_attempts", "alerts_abandoned",
                     "handler_failures", "read_throttled", "dead_letters", "engine_keys_evicted", "engine_entries_evicted"}
         threading.Thread(target=runtime.cloudwatch_loop, name="metrics", daemon=True,
                          args=(stop, cw, env("SOC_CLOUDWATCH_NAMESPACE"), metrics, counters, {"lag_ms", "tracked_keys"})).start()

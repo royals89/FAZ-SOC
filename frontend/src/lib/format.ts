@@ -32,3 +32,26 @@ export function duration(seconds: number | null | undefined): string {
 export const title = (s: string) => s.replace(/[_.]/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 export const person = (u: { display_name: string | null; email: string | null } | null | undefined) =>
   u ? (u.display_name ?? u.email ?? "Unknown user") : "Unassigned";
+
+export function bytes(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${i === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+/** A CloudWatch value with its unit, for the Health page. */
+export function metricValue(v: number | null, unit: string): string {
+  if (v === null) return "—";
+  switch (unit) {
+    case "percent": return `${v.toFixed(1)}%`;
+    case "ratio": return `${(v * 100).toFixed(1)}%`;
+    case "seconds": return v < 0 ? "never" : duration(v);
+    case "milliseconds": return duration(v / 1000);
+    case "bytes": return bytes(v);
+    case "megabytes": return bytes(v * 1024 * 1024);
+    case "flag": return v >= 1 ? "Yes" : "No";
+    default: return short(v);
+  }
+}

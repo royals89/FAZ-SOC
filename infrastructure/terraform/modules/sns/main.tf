@@ -1,6 +1,8 @@
 # SNS topics for SOC alerts. Encrypted with a customer managed key. No subscriptions are created unless
 # endpoints are supplied: recipients are an operational decision, not something this code invents.
 
+data "aws_caller_identity" "current" {}
+
 resource "aws_sns_topic" "this" {
   for_each          = var.topics
   name              = "${var.name_prefix}-${each.key}"
@@ -12,13 +14,35 @@ resource "aws_sns_topic" "this" {
 data "aws_iam_policy_document" "topic" {
   for_each = var.topics
 
-  statement {
-    sid       = "PublishersOnly"
-    actions   = ["sns:Publish"]
-    resources = [aws_sns_topic.this[each.key].arn]
-    principals {
-      type        = "AWS"
-      identifiers = var.publisher_role_arns
+  dynamic "statement" {
+    for_each = length(var.publisher_role_arns) > 0 ? [1] : []
+    content {
+      sid       = "PublishersOnly"
+      actions   = ["sns:Publish"]
+      resources = [aws_sns_topic.this[each.key].arn]
+      principals {
+        type        = "AWS"
+        identifiers = var.publisher_role_arns
+      }
+    }
+  }
+
+  # AWS services (CloudWatch alarms) publishing on behalf of this account only.
+  dynamic "statement" {
+    for_each = length(var.publisher_service_principals) > 0 ? [1] : []
+    content {
+      sid       = "ServicePublishers"
+      actions   = ["sns:Publish"]
+      resources = [aws_sns_topic.this[each.key].arn]
+      principals {
+        type        = "Service"
+        identifiers = var.publisher_service_principals
+      }
+      condition {
+        test     = "StringEquals"
+        variable = "aws:SourceAccount"
+        values   = [data.aws_caller_identity.current.account_id]
+      }
     }
   }
 

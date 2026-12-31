@@ -56,7 +56,7 @@ export interface Decision {
 }
 export interface History { id: number; occurred_at: string; actor_label: string; action: string; outcome: string; details: Record<string, unknown> | null }
 
-export interface Rule { id: string; rule_key: string; name: string; category: string; severity: Severity; enabled: boolean; updated_at: string }
+export interface Rule { id: string; rule_key: string; name: string; category: string; severity: Severity; enabled: boolean; last_run_at: string | null; updated_at: string }
 export interface RuleVersion { id: string; version: number; definition: Record<string, unknown>; definition_sha256: string; created_at: string }
 export interface RuleDetail extends Rule { versions: RuleVersion[] }
 export interface RuleStat {
@@ -101,8 +101,8 @@ export interface Faz {
   is_active: boolean; last_seen_at: string | null; created_at: string; updated_at: string;
 }
 
-export interface Report { id: string; report_type: string; format: string; status: string; parameters: Record<string, unknown>; schedule_id: string | null; error: string | null; completed_at: string | null; created_at: string }
-export interface Schedule { id: string; name: string; report_type: string; format: string; cron_expression: string; timezone: string; parameters: Record<string, unknown>; enabled: boolean; updated_at: string }
+export interface Report { id: string; report_type: string; format: string; status: string; parameters: Record<string, unknown>; schedule_id: string | null; error: string | null; completed_at: string | null; created_at: string; attempts: number; period_start: string | null; period_end: string | null; scheduled_for: string | null; size_bytes: number | null; sha256: string | null; downloadable: boolean }
+export interface Schedule { id: string; name: string; report_type: string; format: string; cron_expression: string; timezone: string; parameters: Record<string, unknown>; enabled: boolean; last_run_at: string | null; updated_at: string }
 
 export interface AuditEvent {
   id: number; occurred_at: string; actor_user_id: string | null; actor_label: string; action: string;
@@ -117,9 +117,12 @@ export interface HealthDetails {
   identity_provider: { configured: boolean };
   event_store: { ok: boolean; detail: string };
   ai_investigation: { ok: boolean; detail: string; queued?: number; running?: number; oldest_queued_seconds?: number | null; last_completed_at?: string | null };
-  report_worker: { ok: boolean; detail: string };
+  report_worker: { ok: boolean; detail: string; heartbeat_age_seconds?: number; queued?: number; failed_24h?: number; last_completed_at?: string | null };
   stream_clients: number;
 }
+export type MetricState = "ok" | "info" | "warning" | "critical" | "no_data" | "not_configured";
+export interface PlatformMetric { key: string; group: string; label: string; unit: string; value: number | null; at: string | null; state: MetricState; warn: number | null; crit: number | null; lower_is_worse: boolean; series: { t: string; v: number }[] }
+export interface PlatformMetrics { generated_at: string; period_seconds: number; metrics: PlatformMetric[] }
 export interface ConsumerHealth { consumer: string; stream: string; shards: number; shards_ended: number; last_progress_at: string | null; oldest_event_arrival_at: string | null; lag_seconds: number | null }
 export interface Failure { at: string; component: string; reason: string; detail: string | null }
 export interface PipelineHealth {

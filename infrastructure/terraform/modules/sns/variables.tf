@@ -9,6 +9,13 @@ variable "kms_key_arn" {
 variable "publisher_role_arns" {
   description = "IAM roles allowed to publish."
   type        = list(string)
+  default     = []
+}
+
+variable "publisher_service_principals" {
+  description = "AWS service principals allowed to publish for this account, e.g. cloudwatch.amazonaws.com for alarms."
+  type        = list(string)
+  default     = []
 }
 
 variable "topics" {

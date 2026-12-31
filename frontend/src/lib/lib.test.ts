@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, duration, num, title } from "./format";
+import { ago, bytes, duration, metricValue, num, title } from "./format";
 import { resolveRange } from "./time";
 
 describe("time ranges", () => {
@@ -30,4 +30,19 @@ describe("formatting", () => {
     expect(num(0)).toBe("0");
   });
   it("makes identifiers readable", () => expect(title("index_rejected")).toBe("Index rejected"));
+});
+
+describe("metric values", () => {
+  it("formats by unit and keeps missing values visibly missing", () => {
+    expect(metricValue(null, "percent")).toBe("—");
+    expect(metricValue(61, "percent")).toBe("61.0%");
+    expect(metricValue(0.985, "ratio")).toBe("98.5%");
+    expect(metricValue(-1, "seconds")).toBe("never");
+    expect(metricValue(1, "flag")).toBe("Yes");
+    expect(metricValue(0, "flag")).toBe("No");
+    expect(metricValue(2048, "megabytes")).toBe("2.0 GB");
+    expect(bytes(0)).toBe("0 B");
+    expect(bytes(1536)).toBe("1.5 KB");
+    expect(bytes(null)).toBe("—");
+  });
 });

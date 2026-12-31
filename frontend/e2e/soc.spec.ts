@@ -141,12 +141,49 @@ test("saved views are stored per user and restore the filters", async ({ page })
   await expect(page).toHaveURL(/severity=critical/);
 });
 
-test("reports: a request is refused honestly while the worker is not deployed", async ({ page }) => {
+test("reports: a lead requests a report, the worker produces it and it downloads", async ({ page }) => {
   await signIn(page, "demo-lead");
   await page.goto("/reports");
-  await expect(page.getByText("Report generation is not implemented yet")).toBeVisible();
+  await expect(page.getByText("The report worker is not running")).toHaveCount(0);
+  await page.getByLabel("Report", { exact: true }).selectOption("weekly_soc");
+  await page.getByLabel("Format").selectOption("csv");
   await page.getByRole("button", { name: "Generate" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Nothing was queued" })).toBeVisible();
+  const link = page.getByRole("link", { name: "Download Weekly SOC report CSV" }).first();
+  await expect(link).toBeVisible({ timeout: 30_000 });                       // produced by the real worker
+  const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
+  expect(download.suggestedFilename()).toMatch(/^weekly_soc_\d{8}_[0-9a-f]{8}\.csv$/);
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(c as Buffer);
+  const text = Buffer.concat(chunks).toString("utf8");
+  expect(text).toContain("DEMO DATA");
+  expect(text).toContain("Weekly SOC report");
+  expect(text).toContain("Incident resolution statistics");
+
+  await page.getByLabel("From (optional)").fill("2026-01-01");               // one date only: refused in the form
+  await expect(page.getByRole("button", { name: "Generate" })).toBeDisabled();
+});
+
+test("reports: an auditor can download but not request", async ({ page }) => {
+  await signIn(page, "demo-auditor");
+  await page.goto("/reports");
+  await expect(page.getByRole("button", { name: "Generate" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Download / }).first()).toBeVisible({ timeout: 30_000 });
+  await page.goto("/audit");
+  await expect(page.getByText("report.generate").first()).toBeVisible();
+});
+
+test("health: infrastructure metrics show values, thresholds and missing data honestly", async ({ page }) => {
+  await signIn(page, "demo-analyst");
+  await page.goto("/health");
+  const table = page.getByRole("table", { name: "Infrastructure metrics by component" });
+  await expect(table).toBeVisible();
+  await expect(table.getByRole("row", { name: /Spool used/ })).toContainText("61.0%");
+  await expect(table.getByRole("row", { name: /Spool used/ })).toContainText("Warning");
+  await expect(table.getByRole("row", { name: /Data volume used/ })).toContainText("No data");
+  await expect(table.getByRole("row", { name: /Cluster status red/ })).toContainText("Not configured");
+  await expect(table.getByRole("row", { name: /Delivery success/ })).toContainText("OK");
+  await expect(page.getByRole("heading", { name: "Report worker" }).locator("..")).toContainText("Running");
 });
 
 test("administrator assigns a role and stores a configuration entry", async ({ page }) => {

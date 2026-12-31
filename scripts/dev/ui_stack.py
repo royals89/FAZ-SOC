@@ -19,19 +19,22 @@ Safety rails: the database name must contain "test"; the schema is dropped and r
 """
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
 import os
 import random
 import sys
+import tempfile
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
-for p in ("backend", "backend/tests", "workers"):
+for p in ("backend", "backend/tests", "workers", "collector"):
     sys.path.insert(0, str(ROOT / p))
 
 import httpx  # noqa: E402
@@ -39,13 +42,16 @@ import uvicorn  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
-from sqlalchemy.orm import Session  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
 from fake_idp import CLIENT_ID, FakeIdp  # noqa: E402
 from soc_backend import models as m  # noqa: E402
 from soc_backend.config import DatabaseSettings, OidcSettings, Settings  # noqa: E402
 from soc_backend.main import create_app  # noqa: E402
 from soc_backend.opensearch import OpenSearchClient  # noqa: E402
+from soc_backend.platform_metrics import CloudWatchMetrics  # noqa: E402
+from soc_backend.reportstore import DirectoryStore  # noqa: E402
+from soc_workers.reports.worker import ReportWorker  # noqa: E402
 from soc_backend.security.oidc import OidcClient  # noqa: E402
 
 IDP_PORT = int(os.environ.get("SOC_DEV_IDP_PORT", "9400"))
@@ -291,6 +297,42 @@ def seed_events(endpoint: str, devids: list[str]) -> int:
     return n
 
 
+DEMO_RESOURCES = {"kinesis_stream": "demo-events", "firehose_stream": "demo-archive", "ai_queue": "demo-ai-investigations",
+                  "ec2_instance_id": "i-demo0000000000000"}      # no database or search domain: shown as "not configured"
+
+
+class DemoCloudWatch:
+    """DEV ONLY stand-in for CloudWatch: fixed DEMO DATA values so the Health page can be exercised without AWS.
+    One metric deliberately has no data points and one is in warning."""
+    VALUES = {"PublishedEvents": 208_000.0, "SecondsSinceLastPublish": 4.0, "SpoolUtilization": 61.0, "FailedRecords": 0.0,
+              "IncomingRecords": 208_000.0, "WriteProvisionedThroughputExceeded": 0.0, "GetRecords.IteratorAgeMilliseconds": 1800.0,
+              "DeliveryToS3.Success": 1.0, "DeliveryToS3.DataFreshness": 75.0, "DeliveryToS3.Records": 207_500.0,
+              "ApproximateNumberOfMessagesVisible": 2.0, "ApproximateAgeOfOldestMessage": 40.0, "CPUUtilization": 37.5,
+              "HostMemoryUsedPercent": 58.0, "RootDiskUsedPercent": 41.0, "ApiAvailable": 1.0, "FrontendAvailable": 1.0,
+              "AuthenticationFailures": 1.0, "AiInvestigationFailures": 0.0}       # DataDiskUsedPercent: no data
+
+    def get_metric_data(self, MetricDataQueries, StartTime, EndTime, **kw):
+        out = []
+        for q in MetricDataQueries:
+            v = self.VALUES.get(q["MetricStat"]["Metric"]["MetricName"])
+            times = [EndTime - timedelta(minutes=5 * i) for i in range(12, 0, -1)] if v is not None else []
+            out.append({"Id": q["Id"], "Timestamps": times, "Values": [v] * len(times)})
+        return {"MetricDataResults": out}
+
+
+def report_loop(worker) -> None:
+    while True:
+        try:
+            worker.tick()
+            for _ in range(15):
+                while worker.run_once():
+                    pass
+                time.sleep(2)
+        except Exception as e:       # dev convenience: keep serving the interface
+            print(f"dev report worker: {type(e).__name__}: {e}", flush=True)
+            time.sleep(5)
+
+
 def main() -> int:
     if os.environ.get("SOC_ENVIRONMENT", "dev") == "prod":
         sys.exit("Refusing to run: SOC_ENVIRONMENT is prod. This script is for local development only.")
@@ -317,7 +359,16 @@ def main() -> int:
     settings = Settings(database=DatabaseSettings(url=url), oidc=oidc, public_base_url=UI_URL, environment="dev", demo_data=True, cookie_secure=UI_URL.startswith("https://"),
                         trusted_proxy_hops=0, rate_limit_per_minute=100_000, auth_rate_limit_per_minute=100_000,
                         stream_poll_seconds=1.0, opensearch_endpoint=os_url, opensearch_auth="none" if os_url else "sigv4")
-    app = create_app(settings, engine=engine, oidc_client=OidcClient(oidc, allow_insecure=True))
+    # Reports: the REAL report worker runs in this process and writes to a temporary directory.
+    report_dir = tempfile.mkdtemp(prefix="soc-dev-reports-")
+    store = DirectoryStore(report_dir)
+    settings = dataclasses.replace(settings, reports_enabled=True)
+    worker = ReportWorker(sessionmaker(bind=engine, expire_on_commit=False, autoflush=False), store,
+                          search=OpenSearchClient(os_url, auth="none", allow_insecure=True) if os_url else None,
+                          tz="Asia/Kolkata", demo_data=True)
+    threading.Thread(target=report_loop, args=(worker,), name="dev-report-worker", daemon=True).start()
+    app = create_app(settings, engine=engine, oidc_client=OidcClient(oidc, allow_insecure=True), report_store=store,
+                     platform_metrics=CloudWatchMetrics(DemoCloudWatch(), DEMO_RESOURCES, cache_seconds=5))
     print(f"DEV stack ready. DEMO DATA loaded ({events} demo events{'' if os_url else '; no OpenSearch: event search not connected'}).\n"
           f"  API  http://127.0.0.1:{API_PORT}   identity provider (DEV ONLY) {ISSUER}   interface expected at {UI_URL}", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=API_PORT, log_level="warning")

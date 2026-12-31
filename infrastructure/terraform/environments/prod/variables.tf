@@ -400,3 +400,61 @@ variable "ai_alarm_topic_arns" {
   default     = []
 }
 
+# --- Milestone 8: reports and monitoring ---------------------------------------
+variable "operations_subscriptions" {
+  description = "Who receives platform alarms (collector offline, ingestion stopped, disk, database, search). Empty: alarms change state but nobody is notified."
+  type = list(object({
+    protocol = string
+    endpoint = string
+  }))
+  default = []
+}
+
+variable "report_retention_days" {
+  description = "How long generated report files are kept in S3. A retention decision for the report owner; not specified in the requirements."
+  type        = number
+  default     = 365
+  validation {
+    condition     = var.report_retention_days >= 30
+    error_message = "report_retention_days must be at least 30."
+  }
+}
+
+variable "report_tick_minutes" {
+  description = "How often EventBridge Scheduler wakes the report worker. A scheduled report starts at most this many minutes late."
+  type        = number
+  default     = 5
+}
+
+variable "report_scheduler_enabled" {
+  description = "false: the schedule exists but does not fire (scheduled reports stop; on-demand reports still work)."
+  type        = bool
+  default     = true
+}
+
+variable "alarm_threshold_overrides" {
+  description = "Alarm thresholds to change from the defaults in modules/monitoring, e.g. { cpu_percent = 90 }."
+  type        = map(number)
+  default     = {}
+}
+
+variable "monthly_budget_limit_usd" {
+  description = "Monthly cost budget in US dollars. null (default): NO budget is created. Set only after the amount has been approved."
+  type        = number
+  default     = null
+}
+
+variable "budget_cost_filter_tag" {
+  description = "Limit the budget to resources with this cost allocation tag (the tag must be activated in Billing). null: the budget covers the whole account."
+  type = object({
+    key   = string
+    value = string
+  })
+  default = null
+}
+
+variable "budget_notification_emails" {
+  description = "Addresses told at 80 % and 100 % of the budget (actual) and 100 % (forecast)."
+  type        = list(string)
+  default     = []
+}

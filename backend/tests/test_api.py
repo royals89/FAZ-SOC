@@ -248,7 +248,7 @@ def test_unbuilt_features_say_so_instead_of_pretending(env, users):
         (users.analyst.get("/events/" + ULID % "V"), "event_store_not_configured"),
         (users.analyst.post("/ai/investigations", {"incident_id": "00000000-0000-0000-0000-000000000000"}),
          "ai_not_configured"),
-        (users.lead.post("/reports", {"report_type": "incident_summary", "format": "pdf"}),
+        (users.lead.post("/reports", {"report_type": "weekly_soc", "format": "pdf"}),
          "report_worker_not_configured"),
     ]
     for r, code in cases:
@@ -270,7 +270,7 @@ def test_event_search_validates_its_time_range(env, users):
 
 
 def test_report_schedules(env, users):
-    body = {"name": "Weekly summary", "report_type": "incident_summary", "format": "pdf", "cron_expression": "0 6 * * 1"}
+    body = {"name": "Weekly summary", "report_type": "weekly_soc", "format": "pdf", "cron_expression": "0 6 * * 1"}
     s = users.lead.post("/reports/schedules", body)
     assert s.status_code == 201 and s.json()["timezone"] == "UTC"
     assert users.lead.post("/reports/schedules", body).status_code == 409
@@ -399,7 +399,7 @@ def test_health_detects_a_schema_that_does_not_match_the_code(env, users, monkey
     monkeypatch.setattr(system, "EXPECTED_SCHEMA_REVISION", "9999")
     assert env.client().get("/api/v1/health").status_code == 503
     d = users.analyst.get("/health/details").json()["database"]
-    assert d["ok"] is False and d["schema_revision"] == "0004" and d["expected_schema_revision"] == "9999"
+    assert d["ok"] is False and d["schema_revision"] == "0005" and d["expected_schema_revision"] == "9999"
 
 
 def test_openapi_document_describes_every_endpoint_family(env):

@@ -124,3 +124,40 @@ output "ai_runtime_endpoint_name" {
   value       = module.ai_runtime.endpoint_name
 }
 
+# --- Milestone 8 ---------------------------------------------------------------
+output "operations_topic_arn" {
+  description = "Receives every CloudWatch alarm of the platform."
+  value       = module.ops_sns.topic_arns["operations"]
+}
+
+output "report_bucket" {
+  description = "SOC_REPORT_BUCKET for the report worker and the backend."
+  value       = module.s3.bucket_names["reports"]
+}
+
+output "report_queue_url" {
+  description = "SOC_REPORT_QUEUE_URL for the report worker."
+  value       = module.report_queue.queue_url
+}
+
+output "alarm_names" {
+  value = module.monitoring.alarm_names
+}
+
+output "dashboard_name" {
+  value = module.monitoring.dashboard_name
+}
+
+output "monitored_resources_json" {
+  description = "SOC_MONITORED_RESOURCES for the backend (Health page metrics)."
+  value = jsonencode({
+    kinesis_stream    = var.kinesis_stream_name
+    firehose_stream   = local.firehose_name
+    ai_queue          = "${local.name_prefix}-${local.ai_queue_name}"
+    report_queue      = "${local.name_prefix}-${local.report_queue_name}"
+    ec2_instance_id   = module.host.instance_id
+    rds_instance_id   = "${local.name_prefix}-db"
+    opensearch_domain = local.opensearch_domain_name
+    aws_account_id    = local.account_id
+  })
+}

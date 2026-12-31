@@ -62,7 +62,8 @@ class AthenaArchive:
             raise ArchiveError("invalid_argument", "devid has characters that are not allowed")
         if contains is not None and not SAFE_TEXT.match(contains):
             raise ArchiveError("invalid_argument", "contains allows letters, digits, space and . _ : / @ = , - (3-128 chars)")
-        sql = (f'SELECT event_id, recv_ts, faz_id, peer_ip, devid, raw FROM "{self.database}"."{self.table}" '
+        # Identifiers come from configuration and are validated at start-up; every value is a bound parameter.
+        sql = (f'SELECT event_id, recv_ts, faz_id, peer_ip, devid, raw FROM "{self.database}"."{self.table}" '  # nosec B608
                f"WHERE {partition_predicate(start, end)} AND recv_ts >= ? AND recv_ts < ? AND devid = ?")
         params = [_q(_iso(start)), _q(_iso(end)), _q(devid)]
         if contains is not None:

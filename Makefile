@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test ai-test
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test ai-test hardening-test security-scan perf-outage perf-pipeline restore-drill cost-validate
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -67,3 +67,21 @@ ui-dev-stack: ## DEV ONLY: real API + dev identity provider + DEMO DATA on loopb
 
 ui-e2e: ## Browser tests against the real API through the shipped nginx config over TLS (starts and stops its own stack)
 	scripts/dev/run-ui-e2e.sh
+
+hardening-test: ## Container, compose and Dockerfile policy tests (static, no Docker needed)
+	python -m pytest -q hardening/tests
+
+security-scan: ## Dependency audit, static analysis, Terraform/Dockerfile policy (needs pip-audit, bandit, checkov, npm)
+	hardening/security-scan.sh
+
+perf-outage: ## Collector outage and backlog recovery test (synthetic data, loopback, needs ~6 GB free disk)
+	python hardening/perf/outage_recovery.py
+
+perf-pipeline: ## Indexer, API and report measurements (LOCAL PostgreSQL + OpenSearch; drops SOC_TEST_DATABASE_URL schema)
+	python hardening/perf/pipeline_perf.py
+
+restore-drill: ## Database backup and restore drill on the LOCAL PostgreSQL in SOC_TEST_DATABASE_URL
+	python hardening/backup/db_restore_drill.py
+
+cost-validate: ## Monthly cost of the Terraform defaults at the recorded list prices, compared with Milestone 0
+	python hardening/cost/validate_cost.py

@@ -17,7 +17,7 @@ The two workers are independent consumers with their own positions. If OpenSearc
 | Variable | Service | Default | Meaning |
 |---|---|---|---|
 | `SOC_KINESIS_STREAM`, `AWS_REGION` | both | required | stream to read |
-| `SOC_DB_HOST`, `SOC_DB_USER=soc_worker`, `SOC_DB_AUTH=iam` | both | set in compose | database login (IAM token, TLS verified) |
+| `SOC_DB_HOST`, `SOC_DB_USER` (`soc_worker` for detection, `soc_indexer` for the indexer since Milestone 9), `SOC_DB_AUTH=iam` | both | set in compose | database login (IAM token, TLS verified) |
 | `SOC_DETECTION_MODE` | detection | `observe` | `observe`: record detections only. `enforce`: also create incidents and alerts |
 | `SOC_ALERT_TOPIC_ARN` | detection | empty | SNS topic for alerts. Empty: alerts are recorded as `suppressed`, nothing is sent |
 | `SOC_ALERT_ESCALATION_TOPIC_ARN` | detection | empty | SNS topic for escalations. Empty: no escalation |
@@ -34,7 +34,7 @@ No credentials are configured anywhere: each container gets short-lived credenti
 
 ## First-time set-up (after Terraform is approved and applied)
 
-1. Database: run the migration job, then `database/roles.sql` as before (it now also creates `soc_worker`).
+1. Database: run the migration job, then `database/roles.sql` as before (it now also creates `soc_worker`; since Milestone 9 the indexer has its own role `soc_indexer`, so run `roles.sql` again after upgrading).
 
 ```bash
 docker compose --profile migrate run --rm db-migrate

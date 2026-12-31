@@ -55,7 +55,7 @@ class SpoolConfig:
 
 @dataclass
 class ReceiverConfig:
-    listen_host: str = field(default_factory=lambda: os.environ.get("SOC_LISTEN_HOST", "0.0.0.0"))
+    listen_host: str = field(default_factory=lambda: os.environ.get("SOC_LISTEN_HOST", "0.0.0.0"))  # nosec B104 - listener inside the container; exposure is set by the published port and security group
     listen_port: int = field(default_factory=lambda: int(_env("SOC_COLLECTOR_PORT")))
     faz_sources: dict = field(default_factory=lambda: parse_faz_sources(_env("SOC_FAZ_SOURCES")))
     framing: str = field(default_factory=lambda: os.environ.get("SOC_FRAMING", "auto"))

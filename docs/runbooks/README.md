@@ -54,7 +54,8 @@ These runbooks contain no names, phone numbers, email addresses, ticket systems 
 | `<compose-dir>` | The host bootstrap creates `/opt/soc` and `/etc/soc`. The repository does not say where `docker-compose.yml` is placed on the host, or how `/etc/soc/host.env` and `/etc/soc/collector.env` are passed to Docker Compose |
 | Host access | The instance role has the `AmazonSSMManagedInstanceCore` policy and the design says administration is through SSM Session Manager. Whether Session Manager is reachable from the private subnet is UNVERIFIED |
 | `psql` and AWS CLI v2 on the host | Not installed by `deployment/cloud-init/host-bootstrap.sh.tftpl`. The credential broker needs AWS CLI v2 |
-| Backup of `/etc/soc` | Not defined. See runbook 11 |
+| Backup of `/etc/soc` | Not defined. See runbook 11 and `docs/milestone-9/Backup_and_Restore.md` section 5 |
+| Restore drills | Database: logical backup and restore drill run on a local PostgreSQL (`make restore-drill`). RDS snapshot and point-in-time restore: NOT TESTED |
 | CloudTrail, GuardDuty | Not created by this Terraform. Whether an organisation baseline exists is UNVERIFIED |
 
 ## Conventions used in the commands

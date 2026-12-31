@@ -14,7 +14,7 @@ What exists and what does not:
 | Rebuild the search index from the stream | Remove the `indexer` positions; the indexer reads again from the oldest record | Implemented by design (documents use the event ID, so replays overwrite). NOT TESTED against AWS |
 | Run detection again over the stream | Remove the `detection` positions | Possible, with side effects. Read section C first |
 | Send events into the stream again from the collector | `soc_collector.replay rewind` | Only for segments still in the spool. See [05](05_Spool_Recovery.md) section D |
-| Replay from the S3 archive into the stream or into detection | — | NOT IMPLEMENTED |
+| Replay from the S3 archive into the stream | `python -m soc_pipeline.replay` (dry run unless `--execute`). See section E | Implemented in Milestone 9. Tested with emulated S3 and Kinesis only. NOT TESTED against AWS |
 | Make Firehose deliver older stream data again | — | No procedure in this repository. UNVERIFIED |
 
 The stream keeps records for `var.kinesis_retention_hours` (default 168 hours). Nothing older can be replayed from the stream.
@@ -190,3 +190,37 @@ SELECT r.rule_key, count(*) FROM detection_results d
 - `<platform engineer>` before deleting any position.
 - `<on-call SOC lead>` before any detection replay, and when unread events have passed the retention.
 - `<AWS account owner>` for any change to the stream.
+
+## E. Replay a period from the S3 archive (older than the stream retention)
+
+Use when the stream no longer holds the period: a consumer was down longer than `var.kinesis_retention_hours`, or the search index must be rebuilt for older days.
+
+**REQUIRES APPROVAL from the SOC lead** before `--execute`. Read the effects first:
+
+- Replayed events keep their event ID. The index document is overwritten and an existing detection or alert is not created again.
+- Firehose reads the same stream, so replayed events are **archived a second time**, in the partition of the replay time. Archive queries must count distinct `event_id`.
+- `--start` and `--end` select archive partitions by **arrival time (UTC)**, not event time.
+- Old events arrive in a burst. Rules that count events inside a time window can raise alerts for the old period now. Tell the analysts before you start.
+- The stream's write limit is shared with live traffic (1 MiB/s per shard in provisioned mode). Keep `--rate-mib` well below the free capacity.
+
+The tool is not in a container image. Run it from a checkout of this repository on a machine with a role that has `s3:ListBucket`, `s3:GetObject`, `kms:Decrypt` on the archive and `kinesis:PutRecords` (plus `kms:GenerateDataKey`) on the stream. Which role that is in production is not defined in this repository. UNVERIFIED.
+
+1. Dry run. Nothing is written:
+
+```bash
+python -m soc_pipeline.replay --bucket <raw-archive-bucket> --stream soc-fortigate-events-prod --start <start-utc-iso8601> --end <end-utc-iso8601> --json replay-dryrun.json
+```
+
+Check `objects`, `events`, and that `unreadable_lines` and `hash_mismatches` are 0. If they are not, stop and follow [07](07_S3_Delivery_Failure.md).
+
+2. Send. The state file lets you stop and continue:
+
+```bash
+python -m soc_pipeline.replay --bucket <raw-archive-bucket> --stream soc-fortigate-events-prod --start <start-utc-iso8601> --end <end-utc-iso8601> --rate-mib 1 --state replay.state --execute --json replay.json
+```
+
+3. Verify: exit code 0, `events_sent` equals `events` from the dry run, `failed` is null. Then check the consumer lag on the Health page returns to normal.
+
+If it stops with exit code 1 and `failed` is set, Kinesis kept rejecting records. Lower `--rate-mib` and run the same command again with the same `--state` file. Objects already sent are skipped.
+
+Rollback: there is none. Sent records stay in the stream until its retention ends. The effects are limited to the duplicates described above.

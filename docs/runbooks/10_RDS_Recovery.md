@@ -12,7 +12,7 @@ Design facts (from `infrastructure/terraform/modules/rds`):
 - Automated backups kept 14 days by default (`var.db_backup_retention_days`).
 - Deletion protection is on. A final snapshot is taken on deletion.
 - Storage encrypted with the `rds` KMS key. TLS is forced (`rds.force_ssl`).
-- Applications log in with short-lived IAM tokens as `soc_api`, `soc_worker`, `soc_migrator`, `soc_ai`, `soc_ai_reader`. The master user `soc_master` is break-glass only; its password is managed by RDS in Secrets Manager.
+- Applications log in with short-lived IAM tokens as `soc_api`, `soc_worker` (detection), `soc_indexer`, `soc_report`, `soc_health`, `soc_migrator`, `soc_ai`, `soc_ai_reader`. The master user `soc_master` is break-glass only; its password is managed by RDS in Secrets Manager.
 
 ## How you find out
 
@@ -143,6 +143,14 @@ docker compose stop backend detection-worker opensearch-indexer
 docker compose --profile ai stop ai-worker
 ```
 
+```bash
+docker compose --profile reports stop report-worker
+```
+
+```bash
+docker compose stop health-worker
+```
+
    2. Choose the restore time (UTC) with the `<on-call SOC lead>` and `<security lead>`. It must be before the damage and not later than `LatestRestorableTime`.
 
    3. Restore into a new instance. Do not delete or overwrite the damaged instance; it is evidence and the fallback.
@@ -153,13 +161,17 @@ aws rds restore-db-instance-to-point-in-time --source-db-instance-identifier <db
 
    The subnet group in Terraform is `soc-prod-db` (`"${var.name_prefix}-db"`). The new instance must also get the database security group, the parameter group, Multi-AZ, IAM authentication and deletion protection that the Terraform module sets. Compare with `infrastructure/terraform/modules/rds/main.tf`.
 
+   Alternative when Terraform should own the restored instance: restore from a **snapshot** by setting `db_restore_snapshot_identifier` (added in Milestone 9) and applying. Terraform reads this value only when it creates the instance, so it applies to a new instance, not to the existing one. This path gives the state of the snapshot, not a chosen point in time. **REQUIRES APPROVAL from the AWS account owner.** NOT TESTED against AWS.
+
    4. The IAM policies for database login are built from the instance resource ID (`module.rds.resource_id`). A restored instance has a different resource ID, so IAM token logins fail until the policies name the new instance. Bringing the restored instance under Terraform (import, or a planned replacement) is an infrastructure change and must be designed and reviewed by `<platform engineer>`. This step is not designed in the repository.
 
    5. Set `SOC_DB_HOST` to the new endpoint in the host environment and recreate the services:
 
 ```bash
-docker compose up -d backend detection-worker opensearch-indexer
+docker compose up -d backend detection-worker opensearch-indexer health-worker
 ```
+
+   Start `ai-worker` and `report-worker` again with their profiles if they were running before.
 
    6. The workers continue from the positions stored in the restored database and re-read the stream from there.
 

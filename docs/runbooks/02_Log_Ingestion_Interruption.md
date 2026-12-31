@@ -34,7 +34,7 @@ Alarm names: `soc-prod-collector-offline`, `soc-prod-ingestion-stopped`, `soc-pr
 | Detection worker | Nothing while Kinesis retention covers the gap. No detections or alerts during the stop | Archive and search continue |
 | Indexer or OpenSearch | Nothing while Kinesis retention covers the gap. Search is stale | Detection and archive continue |
 
-A consumer that stays down longer than the stream retention loses the unread events for that consumer. They remain in S3. Replay from S3 into detection is NOT IMPLEMENTED.
+A consumer that stays down longer than the stream retention loses the unread events for that consumer. They remain in S3. Replay from S3 into the stream is possible with `soc_pipeline.replay` (see [06](06_Kinesis_Replay.md) section E; NOT TESTED against AWS).
 
 ## Diagnose
 

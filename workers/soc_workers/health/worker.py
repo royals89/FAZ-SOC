@@ -66,7 +66,7 @@ def http_ok(url: str, timeout: float = 5.0) -> bool:
     if not url.startswith(("http://", "https://")):
         raise ValueError("probe URLs must be http or https")
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:    # noqa: S310 - scheme checked above
+        with urllib.request.urlopen(url, timeout=timeout) as r:    # noqa: S310  # nosec B310 - scheme checked above
             return 200 <= r.status < 300
     except Exception:
         return False

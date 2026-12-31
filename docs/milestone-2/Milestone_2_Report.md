@@ -117,7 +117,7 @@ What this does and does not show:
 
 ## 8. Cost impact
 
-None now (nothing deployed). No change to the Milestone 0 estimate: the collector runs on the already-planned shared host and spool volume. The benchmark gives no reason to resize the host for the collector. CloudWatch custom metrics from the publisher, when enabled, add roughly 15 metrics (priced per metric-month; see the Milestone 0 price file).
+None now (nothing deployed). No change to the Milestone 0 estimate: the collector runs on the already-planned shared host and spool volume. The benchmark gives no reason to resize the host for the collector. CloudWatch custom metrics from the publisher, when enabled, add 9 custom metrics (priced per metric-month; see the Milestone 0 price file).
 
 ## 9. Open items needed from you
 

@@ -147,6 +147,10 @@ class RequestContextMiddleware:
             key = "s:" + hashlib.sha256(cookie.value.encode()).hexdigest() if cookie else f"ip:{ip}"
             limit = s.rate_limit_per_minute
         ok, retry = self.limiter.allow(key, limit)
+        if ok and key.startswith("s:"):
+            # The cookie is not validated here, so a client could send a new value on every request to get a
+            # fresh allowance. A ceiling per client address closes that; it is high because users may share one address.
+            ok, retry = self.limiter.allow(f"ipcap:{ip}", limit * s.rate_limit_address_multiplier)
         if ok:
             return None
         return JSONResponse(errors.body("rate_limited", "Too many requests"), status_code=429,

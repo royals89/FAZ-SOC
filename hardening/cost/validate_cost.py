@@ -168,7 +168,7 @@ def main():
     ]
     main_tf = (TF / "environments/prod/main.tf").read_text()
     kms_block = main_tf[main_tf.index('module "kms"'):]
-    keys = len(re.findall(r"^    \w+\s*= \{ description", kms_block[:kms_block.index("\n}\n")], re.M))
+    keys = len(re.findall(r"^    \w+\s*= \{", kms_block[:kms_block.index("\n}\n")], re.M))
     managed_secret = "manage_master_user_password" in (TF / "modules/rds/main.tf").read_text()
     add("KMS, Secrets Manager, ECR", keys * p.get("KMS", "customer managed key per month") + (p.get("Secrets Manager", "per secret per month") if managed_secret else 0),
         f"{keys} customer managed key(s)" + (", 1 RDS-managed secret" if managed_secret else ", no Secrets Manager secret in Terraform"))

@@ -139,7 +139,7 @@ variable "kinesis_stream_name" {
 
 variable "ecr_repositories" {
   type    = set(string)
-  default = ["frontend", "backend", "collector", "worker", "reverse-proxy", "ai-agent"]
+  default = ["frontend", "backend", "collector", "workers", "reverse-proxy", "ai-agent"]
 }
 
 # --- Milestone 3: streaming and archive ---------------------------------------

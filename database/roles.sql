@@ -3,7 +3,7 @@
 --   soc_migrator  owns the schema objects and runs migrations (alembic). Not used by the running application.
 --   soc_api       used by the backend at run time: data access only, no schema changes.
 --   soc_indexer   used by the OpenSearch indexer: its own stream checkpoints and dead letters, nothing else
---   soc_worker    used by the detection worker: reads reference data, writes only
+--   soc_worker    used by the detection worker: reads only the tables detection needs, writes only
 --                 detections, incidents, notifications, checkpoints and audit entries.
 --   soc_ai        used by the AI queue worker: reads incidents, writes only AI investigation records
 --                 and audit entries.
@@ -60,7 +60,9 @@ GRANT USAGE, CREATE ON SCHEMA public TO soc_migrator;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO soc_api;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO soc_api, soc_worker;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO soc_worker;
+-- soc_worker reads only what detection needs (listed below). Earlier versions of this script gave it SELECT on
+-- every table; the REVOKE removes that when the script is run again on an existing database.
+REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM soc_worker;
 
 DO $$
 BEGIN
@@ -81,8 +83,12 @@ BEGIN
     IF to_regclass('public.stream_checkpoints') IS NOT NULL THEN
         GRANT INSERT, UPDATE ON incidents, incident_events, detection_rules, detection_rule_versions,
             detection_results, notification_records, stream_checkpoints, pipeline_dead_letters TO soc_worker;
+        GRANT SELECT ON incidents, incident_events, detection_rules, detection_rule_versions, detection_results,
+            notification_records, stream_checkpoints, pipeline_dead_letters, firewalls TO soc_worker;
         GRANT UPDATE (first_seen_at, last_seen_at) ON firewalls TO soc_worker;
         GRANT INSERT ON audit_events TO soc_worker;
+        -- INSERT ... RETURNING needs SELECT on the returned columns; the audit content stays unreadable.
+        GRANT SELECT (id, occurred_at) ON audit_events TO soc_worker;
         REVOKE ALL ON user_sessions, oidc_login_states FROM soc_worker;
         -- The indexer copies events to OpenSearch. In PostgreSQL it only records how far it has read
         -- and what it could not index. It reads no incident, user, audit or configuration data.
@@ -95,7 +101,7 @@ BEGIN
     -- AI. Grants are listed table by table; neither role gets a blanket grant.
     IF to_regclass('public.ai_investigations') IS NOT NULL THEN
         -- The detection worker queues an investigation in the transaction that creates the incident.
-        GRANT INSERT ON ai_investigations TO soc_worker;
+        GRANT SELECT, INSERT ON ai_investigations TO soc_worker;
         GRANT SELECT ON incidents, ai_investigations, ai_tool_calls, ai_evidence_references TO soc_ai;
         GRANT UPDATE ON ai_investigations TO soc_ai;
         GRANT INSERT, DELETE ON ai_tool_calls, ai_evidence_references TO soc_ai;

@@ -28,7 +28,7 @@ FAZ-SOC backend API.
 **Authentication:** browser session cookie set by `/api/v1/auth/callback` after OIDC single sign-on.
 **CSRF:** every POST/PUT/PATCH/DELETE must send the `X-CSRF-Token` header with the value from `/api/v1/auth/me`.
 **Errors:** `{"error": {"code", "message", "correlation_id"}}`.
-**Not implemented yet:** event search (needs OpenSearch), AI investigation requests, report generation — these answer 503 with a specific code.
+**Optional services:** event search (OpenSearch), AI investigations and report storage answer 503 with a specific code when they are not configured.
 """
 
 

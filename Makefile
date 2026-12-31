@@ -5,7 +5,7 @@
 TF_ENV ?= infrastructure/terraform/environments/prod
 TF_ROOT := infrastructure/terraform
 
-.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test ai-test hardening-test security-scan perf-outage perf-pipeline restore-drill cost-validate
+.PHONY: help tf-fmt tf-fmt-check tf-validate tf-test tf-plan discovery collector-test collector-bench pipeline-test backend-test db-test-start db-check rules-test workers-test ai-test hardening-test security-scan perf-outage perf-pipeline restore-drill cost-validate images-lock images-lock-check preplan-check
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -85,3 +85,12 @@ restore-drill: ## Database backup and restore drill on the LOCAL PostgreSQL in S
 
 cost-validate: ## Monthly cost of the Terraform defaults at the recorded list prices, compared with Milestone 0
 	python hardening/cost/validate_cost.py
+
+images-lock: ## Regenerate the hash-locked dependency files of the Python images (needs uv and PyPI)
+	deployment/images/lock-dependencies.sh
+
+images-lock-check: ## Fail if a lock file no longer matches its pyproject.toml
+	deployment/images/lock-dependencies.sh --check
+
+preplan-check: ## Checks that must pass before terraform plan is requested (no AWS call)
+	infrastructure/terraform/preplan-check.sh

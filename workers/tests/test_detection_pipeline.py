@@ -433,7 +433,9 @@ def test_worker_role_can_do_its_job_and_nothing_else(factory, sql, db_engine):
         for stmt in ("DELETE FROM incidents", "UPDATE audit_events SET action = 'x'", "DELETE FROM audit_events",
                      "INSERT INTO users (oidc_issuer, oidc_subject) VALUES ('i', 's')", "SELECT * FROM user_sessions",
                      "UPDATE firewalls SET is_active = false", "INSERT INTO user_role_assignments (user_id, role_id) VALUES (gen_random_uuid(), gen_random_uuid())",
-                     "UPDATE system_configurations SET value = '{}'", "DELETE FROM detection_results", "DROP TABLE incidents"):
+                     "UPDATE system_configurations SET value = '{}'", "DELETE FROM detection_results", "DROP TABLE incidents",
+                     "SELECT 1 FROM users", "SELECT action, details FROM audit_events", "SELECT 1 FROM incident_notes", "SELECT 1 FROM system_configurations",
+                     "SELECT 1 FROM user_role_assignments", "SELECT 1 FROM reports"):
             with pytest.raises(DBAPIError, match="permission denied|must be owner"):
                 with weng.begin() as c:
                     c.execute(text(stmt))

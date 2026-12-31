@@ -161,29 +161,20 @@ df -h /var/lib/soc/spool
 ls /var/lib/soc/spool
 ```
 
-2. Install AWS CLI v2 on the host. The credential broker needs it. The bootstrap does not install it.
-3. Install the credential broker: copy `deployment/host/soc-credential-broker.sh` to `/opt/soc/bin/` (mode `0750`, root) and `soc-credential-broker.service` and `soc-credential-broker.timer` to `/etc/systemd/system/`.
-4. Recreate `/etc/soc/broker.conf`. One line per service: `<service> <role ARN> <numeric gid>`. Role ARNs come from the Terraform output `function_role_arns`. The group IDs match the container users in `docker-compose.yml`:
-
-| Service | Role key | GID |
-|---|---|---|
-| `kinesis-publisher` | `collector-publisher` | 2002 |
-| `backend` | `backend` | 2004 |
-| `db-migrator` | `db-migrator` | 2004 |
-| `detection-worker` | `detection-worker` | 2003 |
-| `opensearch-indexer` | `opensearch-indexer` | 2010 |
-| `opensearch-admin` | `opensearch-admin` | 2010 |
-| `ai-worker` (only if AI is used) | `ai-worker` | 2005 |
-
-5. Enable the broker:
+2. Install AWS CLI v2 on the host. The credential broker needs it. The bootstrap does not install it. Which package source the host can reach is an open decision (UNVERIFIED).
+3. Where Terraform runs, export the role list and copy the file to the host:
 
 ```bash
-systemctl daemon-reload
+terraform output -json function_role_arns > function_role_arns.json
 ```
 
+4. On the host, from a checkout of this repository at the deployed commit, install the compose file, the credential broker and `/etc/soc/broker.conf` (one entry per service role, nine in total):
+
 ```bash
-systemctl enable --now soc-credential-broker.timer
+sudo deployment/host/install-host.sh --roles function_role_arns.json
 ```
+
+5. Check the broker wrote credentials:
 
 ```bash
 ls -l /run/soc/creds/kinesis-publisher/credentials.json
@@ -191,9 +182,9 @@ ls -l /run/soc/creds/kinesis-publisher/credentials.json
 
 Expected: the file exists with mode `0440 root:2002`.
 
-6. Restore the rest of `/etc/soc`: the remaining settings in `/etc/soc/host.env`, `/etc/soc/collector.env`, `/etc/soc/tls/tls.crt` and `/etc/soc/tls/tls.key` (readable by UID 2009 only), `/etc/soc/rds/global-bundle.pem`, and the OIDC client secret file under `/etc/soc/secrets/backend` if the client is confidential. The required variables are listed at the top of `docker-compose.yml` and in the milestone configuration documents.
+6. Restore the rest of `/etc/soc`: `/etc/soc/tls/tls.crt` and `/etc/soc/tls/tls.key` (readable by UID 2009 only), `/etc/soc/rds/global-bundle.pem`, and the OIDC client secret file under `/etc/soc/secrets/backend` if the client is confidential. The required variables are listed at the top of `docker-compose.yml` and in the milestone configuration documents.
 7. If `host_private_ip` changed: set `SOC_UI_BIND_IP` to the new address. The interface DNS name must point to it (owner of that DNS record is not defined in this repository).
-8. Place `docker-compose.yml` in `<compose-dir>`.
+8. Restore `/opt/soc/.env` (template: `deployment/compose/soc.env.example`). The compose file is already in `/opt/soc` from step 4. Run the `docker compose` commands below from `/opt/soc`.
 
 ### 5. Start the services
 
@@ -204,7 +195,7 @@ docker compose up -d collector kinesis-publisher
 ```
 
 ```bash
-docker compose up -d backend detection-worker opensearch-indexer
+docker compose up -d backend detection-worker opensearch-indexer health-worker
 ```
 
 ```bash
@@ -215,6 +206,12 @@ Only if AI was in use:
 
 ```bash
 docker compose --profile ai up -d ai-worker
+```
+
+Only if reports were in use:
+
+```bash
+docker compose --profile reports up -d report-worker
 ```
 
 The database and OpenSearch were not touched. Do not run the migration or set-up jobs unless a check says the schema or template is missing.

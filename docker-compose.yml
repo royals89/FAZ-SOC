@@ -11,7 +11,8 @@
 # STATUS: NOT TESTED with `docker compose config/up` (no Docker daemon in the
 # authoring session). YAML syntax is checked.
 #
-# Required environment (from /etc/soc/host.env and /etc/soc/collector.env; no AWS keys, no secrets):
+# Installed on the host as /opt/soc/docker-compose.yml by deployment/host/install-host.sh.
+# Settings come from /opt/soc/.env (template: deployment/compose/soc.env.example; no AWS keys, no secrets):
 #   SOC_IMAGE_REGISTRY, SOC_IMAGE_TAG, SOC_COLLECTOR_PORT, SOC_FAZ_SOURCES, SOC_KINESIS_STREAM, AWS_REGION
 #   backend: SOC_PUBLIC_BASE_URL, SOC_DB_HOST, SOC_OIDC_ISSUER, SOC_OIDC_CLIENT_ID (see docs/milestone-4/Backend_Configuration.md)
 #   workers: SOC_OPENSEARCH_ENDPOINT, SOC_ALERT_TOPIC_ARN (see docs/milestone-5/Detection_Operations.md)
@@ -35,6 +36,19 @@ x-hardened: &hardened
       max-size: "50m"
       max-file: "5"
   init: true
+
+# AWS service endpoint addresses. Needed when the VPC interface endpoints are created without private DNS
+# (the Terraform default): each value is that endpoint's https URL. Left empty, the SDK uses the public
+# regional name, which only works with private DNS or another approved route. Every service that calls AWS
+# gets the same set; the AWS SDK reads AWS_ENDPOINT_URL_<SERVICE> itself.
+x-aws-endpoints: &aws-endpoints
+  SOC_KINESIS_ENDPOINT_URL: ${SOC_KINESIS_ENDPOINT_URL:-}
+  AWS_ENDPOINT_URL_KINESIS: ${SOC_KINESIS_ENDPOINT_URL:-}
+  AWS_ENDPOINT_URL_CLOUDWATCH: ${AWS_ENDPOINT_URL_CLOUDWATCH:-}
+  AWS_ENDPOINT_URL_SQS: ${AWS_ENDPOINT_URL_SQS:-}
+  AWS_ENDPOINT_URL_SNS: ${AWS_ENDPOINT_URL_SNS:-}
+  AWS_ENDPOINT_URL_S3: ${AWS_ENDPOINT_URL_S3:-}
+  AWS_ENDPOINT_URL_BEDROCK_AGENTCORE: ${AWS_ENDPOINT_URL_BEDROCK_AGENTCORE:-}
 
 services:
   # --- Milestone 2 -----------------------------------------------------------------------------
@@ -90,9 +104,7 @@ services:
       SOC_SPOOL_DIR: /spool
       SOC_HEALTH_HOST: 0.0.0.0
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
-      # VPC endpoint URLs, needed when the endpoints are created without private DNS (the default).
-      SOC_KINESIS_ENDPOINT_URL: ${SOC_KINESIS_ENDPOINT_URL:-}
-      AWS_ENDPOINT_URL_CLOUDWATCH: ${AWS_ENDPOINT_URL_CLOUDWATCH:-}
+      <<: *aws-endpoints
       SOC_CLOUDWATCH_NAMESPACE: SOC/Collector
       SOC_PUBLISH_RATE_BYTES_PER_SEC: ${SOC_PUBLISH_RATE_BYTES_PER_SEC:-0}
       SOC_SPOOL_RETAIN_PUBLISHED_BYTES: ${SOC_SPOOL_RETAIN_PUBLISHED_BYTES:-0}
@@ -121,6 +133,7 @@ services:
     image: ${SOC_IMAGE_REGISTRY}/backend:${SOC_IMAGE_TAG}
     user: "2004:2004" # soc-api
     environment: &backend-env
+      <<: *aws-endpoints
       AWS_REGION: ${AWS_REGION}
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
       SOC_PUBLIC_BASE_URL: ${SOC_PUBLIC_BASE_URL}
@@ -197,6 +210,7 @@ services:
     command: ["soc_workers.detection.worker"]
     user: "2003:2003" # soc-detect
     environment: &worker-env
+      <<: *aws-endpoints
       AWS_REGION: ${AWS_REGION}
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
       SOC_KINESIS_STREAM: ${SOC_KINESIS_STREAM}
@@ -273,6 +287,7 @@ services:
     command: ["soc_ai.worker"]
     user: "2005:2005" # soc-ai
     environment:
+      <<: *aws-endpoints
       AWS_REGION: ${AWS_REGION}
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
       SOC_DB_HOST: ${SOC_DB_HOST}
@@ -312,6 +327,7 @@ services:
     command: ["soc_workers.reports.worker"]
     user: "2006:2006" # soc-report
     environment:
+      <<: *aws-endpoints
       AWS_REGION: ${AWS_REGION}
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
       SOC_DB_HOST: ${SOC_DB_HOST}
@@ -351,6 +367,7 @@ services:
     command: ["soc_workers.health.worker"]
     user: "2007:2007" # soc-health
     environment:
+      <<: *aws-endpoints
       AWS_REGION: ${AWS_REGION}
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
       SOC_DB_HOST: ${SOC_DB_HOST}
@@ -392,6 +409,7 @@ services:
     command: []
     user: "2010:2010"
     environment:
+      <<: *aws-endpoints
       AWS_REGION: ${AWS_REGION}
       SOC_AWS_CREDENTIALS_FILE: /run/creds/credentials.json
       SOC_OPENSEARCH_ENDPOINT: ${SOC_OPENSEARCH_ENDPOINT:-}

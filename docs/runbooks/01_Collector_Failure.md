@@ -137,7 +137,7 @@ systemctl start soc-credential-broker.service
 
 If the broker logs `ERROR: assume-role failed for kinesis-publisher`, the host cannot assume the role. Check `/etc/soc/broker.conf` (line format: `kinesis-publisher <collector-publisher role ARN> 2002`). Any IAM change is a change to infrastructure: **REQUIRES APPROVAL from the AWS account owner**.
 
-3. The publisher cannot reach Kinesis (timeouts): go to [03 AWS outage](03_AWS_Outage.md). Check `SOC_KINESIS_ENDPOINT_URL` in `/etc/soc/collector.env` if the VPC endpoints have private DNS off.
+3. The publisher cannot reach Kinesis (timeouts): go to [03 AWS outage](03_AWS_Outage.md). Check `SOC_KINESIS_ENDPOINT_URL` in `/opt/soc/.env` if the VPC endpoints have private DNS off.
 
 4. The publisher is throttled (`throttled_records_total` rising): it retries by itself. Do not restart it. Changing the shard count is a Terraform change: **REQUIRES APPROVAL from the AWS account owner**.
 

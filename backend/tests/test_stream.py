@@ -99,3 +99,29 @@ def test_stream_ends_when_the_session_reaches_its_absolute_limit(env, users, ser
     with httpx.Client(timeout=10) as c, c.stream("GET", server + "/api/v1/stream", headers=cookie(users.analyst)) as r:
         events = read_events(r.iter_lines(), 2, timeout=8)
         assert events[-1]["event"] == "session_expired"
+
+
+def test_stream_accepts_a_last_event_id_without_a_time_zone(env, users, server):
+    new_incident(users.lead)
+    with httpx.Client(timeout=10) as c:
+        for value in ("2026-01-01T00:00:00", "9999-12-31T23:59:59", "0001-01-01T00:00:00"):
+            with c.stream("GET", server + "/api/v1/stream", headers={**cookie(users.analyst), "Last-Event-ID": value}) as r:
+                assert r.status_code == 200, value
+
+
+@pytest.mark.parametrize("how", ["logout", "user_disabled", "role_removed"])
+def test_stream_ends_when_the_session_or_permission_is_withdrawn(env, users, server, how):
+    """An open stream re-checks its session; it must not keep delivering after access is withdrawn."""
+    with httpx.Client(timeout=10) as c, c.stream("GET", server + "/api/v1/stream", headers=cookie(users.analyst)) as r:
+        assert r.status_code == 200
+        lines = r.iter_lines()
+        if how == "logout":
+            env.sql("UPDATE user_sessions SET revoked_at = now() WHERE user_id = :u", u=users.analyst.id)
+        elif how == "user_disabled":
+            env.sql("UPDATE users SET is_active = false WHERE id = :u", u=users.analyst.id)
+        else:
+            env.sql("DELETE FROM user_role_assignments WHERE user_id = :u", u=users.analyst.id)
+        events = read_events(lines, 2, timeout=8)               # the retry hint, then the end-of-session event
+        assert events[-1]["event"] == "session_expired"
+        new_incident(users.lead, title="Synthetic incident after access was withdrawn")
+        assert [ln for ln in lines if "Synthetic incident after" in ln] == []     # stream closed; nothing more is delivered

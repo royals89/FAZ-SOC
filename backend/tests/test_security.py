@@ -223,3 +223,17 @@ def test_database_outage_is_a_503_with_retry_after_and_no_details(env, users):
         dead.dispose()
     assert users.analyst.get("/incidents").status_code == 200           # recovers without a restart
     assert env.sql("SELECT count(*) FROM incidents")[0][0] == 0
+
+
+def test_rotating_the_session_cookie_does_not_reset_the_rate_limit(engine, idp):
+    """The limiter keys on the cookie before it is validated; a ceiling per client address stops cookie rotation."""
+    from conftest import Env
+    e = Env(engine, idp, rate_limit_per_minute=5, rate_limit_address_multiplier=2)
+    c = e.client()
+    codes = [c.get("/api/v1/auth/me", headers={"Cookie": f"__Host-soc_session=forged-{i}"}).status_code for i in range(14)]
+    assert codes[:10] == [401] * 10 and codes[10:] == [429] * 4
+
+
+def test_api_documentation_is_off_unless_switched_on(monkeypatch):
+    from soc_backend.config import Settings
+    assert Settings.__dataclass_fields__["docs_enabled"].default is False

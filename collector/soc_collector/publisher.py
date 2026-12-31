@@ -324,6 +324,7 @@ def _serve_health(pub: Publisher, host: str, port: int) -> ThreadingHTTPServer:
 def _cloudwatch_loop(pub: Publisher, cw, namespace: str, interval: float) -> None:
     """Emit operational metrics. Failures here never affect delivery."""
     last = {"e": 0, "b": 0, "f": 0, "r": 0}
+    started = time.time()
     while not pub.stop_event.wait(interval):
         try:
             m = pub.metrics()
@@ -337,7 +338,9 @@ def _cloudwatch_loop(pub: Publisher, cw, namespace: str, interval: float) -> Non
                 ("SpoolFreeBytes", m["spool"]["free_bytes"], "Bytes"),
                 ("DeadLettered", m["dead_lettered_total"], "Count"),
                 ("SecondsSinceLastPublish",
-                 (time.time() - m["last_success_ts"]) if m["last_success_ts"] else -1, "Seconds"),
+                 # Before the first success, count from process start: a publisher that never publishes must
+                 # still trip the collector-offline alarm.
+                 time.time() - (m["last_success_ts"] or started), "Seconds"),
             ]
             last = {"e": m["published_events_total"], "b": m["published_bytes_total"],
                     "f": m["failed_records_total"], "r": m["retries_total"]}

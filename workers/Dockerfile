@@ -6,6 +6,10 @@ FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /build
+# Third-party packages come only from requirements.lock (exact versions with SHA-256 hashes; regenerate with
+# deployment/images/lock-dependencies.sh). The project's own code is then installed without dependency resolution.
+COPY workers/requirements.lock ./
+RUN pip install --require-hashes --no-deps -r requirements.lock
 COPY collector/pyproject.toml collector/
 COPY collector/soc_collector collector/soc_collector
 COPY backend/pyproject.toml backend/
@@ -16,7 +20,7 @@ COPY workers/soc_workers workers/soc_workers
 # runtime and stores results. The agent framework is not in this image.
 COPY ai/pyproject.toml ai/
 COPY ai/soc_ai ai/soc_ai
-RUN pip install ./collector ./backend ./workers ./ai && rm -rf /build /root/.cache
+RUN pip install --no-deps --no-build-isolation --no-index ./collector ./backend ./workers ./ai && pip check && rm -rf /build /root/.cache
 
 WORKDIR /app
 # Rules ship inside the image: a rule change is a reviewed commit and a new image, never an edit on the host.

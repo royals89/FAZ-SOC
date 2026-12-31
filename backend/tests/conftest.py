@@ -81,7 +81,7 @@ def make_settings(**kw) -> Settings:
                                             "grp-auditors": "auditor"},
                             bootstrap_admin_subjects=frozenset({"admin-sub"}))
     defaults = dict(database=DatabaseSettings(url=URL), oidc=oidc, public_base_url=BASE, stream_poll_seconds=0.05,
-                    rate_limit_per_minute=100_000, auth_rate_limit_per_minute=100_000, trusted_proxy_hops=0)
+                    docs_enabled=True, stream_recheck_seconds=0.5, rate_limit_per_minute=100_000, auth_rate_limit_per_minute=100_000, trusted_proxy_hops=0)
     defaults.update(kw)
     return Settings(**defaults)
 

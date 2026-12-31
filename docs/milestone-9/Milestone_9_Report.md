@@ -25,7 +25,7 @@ Headline results:
 | Five-day outage recovery? | About 22 hours at 6 shards | **Extrapolated** from a 2 GB backlog, not measured |
 | Is the 500 GB spool enough for five days? | Yes for 700-byte events (424 GB needed), **no** below about 500-byte events | Depends on the real event size, which is unknown |
 | Known vulnerable dependencies? | 1 left (pillow, no fix published, not reachable in our use) | Image contents not scanned |
-| Monthly cost of what the code would build? | $2,500 with no interface endpoints; $2,766 with the 14 assumed in Milestone 0 (Milestone 0 expected: $2,833) | List prices × code defaults. No actual spend exists |
+| Monthly cost of what the code would build? | $2,502 with no interface endpoints; $2,768 with the 14 assumed in Milestone 0 (Milestone 0 expected: $2,833) | List prices × code defaults. No actual spend exists |
 
 ## 2. Files created / modified
 
@@ -101,7 +101,7 @@ Open:
 
 - Nothing created; no spend.
 - Added by this milestone when deployed: RDS Enhanced Monitoring (CloudWatch Logs ingestion at $0.67/GB; volume unknown, expected small). No other new billable resource.
-- As-built estimate: $2,500/month without interface endpoints, $2,766 with 14; Milestone 0 expected $2,833. Detail and unverified inputs: [Cost_Validation.md](Cost_Validation.md).
+- As-built estimate: $2,502/month without interface endpoints, $2,768 with 14; Milestone 0 expected $2,833. Detail and unverified inputs: [Cost_Validation.md](Cost_Validation.md).
 - The envelope overhead is higher than Milestone 0 assumed (37% at 700-byte events, not 15%). About +$35/month on Firehose; the larger effect is on spool sizing.
 
 ## 7. Decisions needed

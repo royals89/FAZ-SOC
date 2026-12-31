@@ -82,10 +82,10 @@
     },
     {
       "component": "KMS, Secrets Manager, ECR",
-      "usd": 6.4,
-      "how": "6 customer managed key(s), 1 RDS-managed secret",
+      "usd": 8.4,
+      "how": "8 customer managed key(s), 1 RDS-managed secret",
       "milestone_0_expected": 12,
-      "difference": -5.6
+      "difference": -3.6
     },
     {
       "component": "SQS + SNS + EventBridge",
@@ -109,9 +109,9 @@
       "difference": 0
     }
   ],
-  "total_usd_per_month": 2500.16,
+  "total_usd_per_month": 2502.16,
   "milestone_0_expected_total": 2833,
-  "difference_usd": -332.84,
+  "difference_usd": -330.84,
   "difference_percent": -11.7,
   "cost_per_raw_gb": 1.37,
   "kinesis_headroom": {

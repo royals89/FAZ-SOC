@@ -30,3 +30,7 @@ discovery-output/
 .idea/
 .vscode/
 *.egg-info/
+
+# Local package builds
+build/
+deployment/images/build-*.txt.tmp

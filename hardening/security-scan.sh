@@ -2,7 +2,7 @@
 # Repeatable security scan. Needs: pip-audit, bandit, checkov on PATH (pip install pip-audit bandit checkov)
 # and npm. Reads only; changes nothing. Exit code 1 if any step reports a finding.
 #
-# Covers: known vulnerabilities in pinned Python and npm dependencies, static analysis of Python,
+# Covers: known vulnerabilities in the locked Python packages of every image and in npm dependencies, static analysis of Python,
 # Terraform and Dockerfile policy, and the container/compose policy tests.
 # Does NOT cover: container image contents (needs built images and an image scanner; Milestone 10),
 # and anything in a live AWS account.
@@ -12,26 +12,16 @@ PY="${PYTHON:-python3}"
 rc=0
 step() { printf '\n== %s ==\n' "$1"; }
 
-step "pip-audit: pinned Python dependencies"
-for proj in backend workers collector pipeline ai; do
-  req="$(mktemp)"
-  "$PY" - "$proj/pyproject.toml" > "$req" <<'PYEOF'
-import sys, tomllib
-d = tomllib.load(open(sys.argv[1], "rb"))["project"]
-deps = list(d.get("dependencies", []))
-for extra, items in d.get("optional-dependencies", {}).items():
-    if extra != "test":
-        deps += items
-print("\n".join(x for x in deps if not x.startswith("soc-")))
-PYEOF
-  if [ -s "$req" ]; then
-    echo "-- $proj"
-    # CVE-2026-137940 (pillow 13.0.0, pulled in by reportlab): no fixed release exists yet. The report worker
-    # never opens image files. Remove this exception when a fixed pillow is published.
-    pip-audit --progress-spinner off --ignore-vuln CVE-2026-137940 -r "$req" || rc=1
-  fi
-  rm -f "$req"
+step "pip-audit: every package in the image lock files (direct and transitive)"
+for image in backend workers collector ai; do
+  echo "-- $image/requirements.lock"
+  # CVE-2026-137940 (pillow 13.0.0, pulled in by reportlab): no fixed release exists yet. The report worker
+  # never opens image files. Remove this exception when a fixed pillow is published.
+  pip-audit --progress-spinner off --no-deps --disable-pip --ignore-vuln CVE-2026-137940 -r "$image/requirements.lock" || rc=1
 done
+
+step "lock files match pyproject.toml"
+if command -v uv >/dev/null 2>&1; then deployment/images/lock-dependencies.sh --check || rc=1; else echo "uv not installed: NOT CHECKED"; rc=1; fi
 
 step "npm audit: web interface"
 (cd frontend && npm audit --audit-level=low) || rc=1

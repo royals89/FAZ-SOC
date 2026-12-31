@@ -20,11 +20,11 @@ Inputs: 60 GB/day raw, 700-byte mean event (assumption), gzip 6:1 (assumption), 
 | VPC interface endpoints | 0 | 287 | -287 | 0 endpoints x 2 AZ (Terraform default list is empty: the list is an open decision) |
 | ALB | 0 | 23 | -23 | no load balancer is created; the reverse proxy runs on the host |
 | CloudWatch | 29 | 55 | -26 | 30 alarms, 74 custom metrics {'SOC/Collector': 9, 'SOC/Detection': 22, 'SOC/Indexer': 10, 'SOC/Reports': 7, 'SOC/AI': 14, 'SOC/Platform': 12}, about 350,400 PutMetricData calls |
-| KMS, Secrets Manager, ECR | 6 | 12 | -6 | 6 customer managed key(s), 1 RDS-managed secret |
+| KMS, Secrets Manager, ECR | 8 | 12 | -4 | 8 customer managed key(s), 1 RDS-managed secret |
 | SQS + SNS + EventBridge | 2 | 2 | +0 | carried from Milestone 0 (usage-driven, not re-derived) |
 | Athena + Glue | 1 | 1 | +0 | carried from Milestone 0 (usage-driven, not re-derived) |
 | Bedrock + AgentCore | 268 | 268 | +0 | carried from Milestone 0 assumptions A10-A13; the model is still an open decision |
-| **Total** | **2,500** | **2,833** | **-333** | |
+| **Total** | **2,502** | **2,833** | **-331** | |
 
 Cost per GB of raw log: **$1.37** (Milestone 0: $1.55).
 
@@ -32,7 +32,7 @@ Cost per GB of raw log: **$1.37** (Milestone 0: $1.55).
 
 | Change | Effect per month | Note |
 |---|---:|---|
-| Interface endpoints: Terraform default list is empty | −287 | Not a saving yet. The list is an open decision that needs the discovery output. With the 14 endpoints assumed in Milestone 0 the line is +266 and the total is **$2,766** |
+| Interface endpoints: Terraform default list is empty | −287 | Not a saving yet. The list is an open decision that needs the discovery output. With the 14 endpoints assumed in Milestone 0 the line is +266 and the total is **$2,768** |
 | No load balancer: the reverse proxy runs on the host | −23 | Design decision from Milestone 7 |
 | S3: only the raw archive is stored; no normalized copy | −21 | Milestone 0 assumed two copies |
 | CloudWatch: counted, not assumed | −26 | 30 alarms, 74 custom metrics, about 350,000 metric calls. Log ingestion not priced (section 4) |
@@ -47,9 +47,9 @@ Milestone 0 assumed the collector's envelope adds 15% to raw bytes (30% in the h
 
 | Mean raw event | Bytes sent per raw byte | Kinesis + Firehose + S3 per month | Total per month | Kinesis limit ÷ average write |
 |---:|---:|---:|---:|---:|
-| 330 bytes | 1.79 | 506 | 2,576 | 5.1 |
-| 700 bytes | 1.37 | 431 | 2,500 | 6.6 |
-| 1,500 bytes | 1.17 | 394 | 2,464 | 7.7 |
+| 330 bytes | 1.79 | 506 | 2,577 | 5.1 |
+| 700 bytes | 1.37 | 431 | 2,502 | 6.6 |
+| 1,500 bytes | 1.17 | 394 | 2,466 | 7.7 |
 
 Effect on money is small (about $110/month across the range). Effect on capacity matters more: it drives spool size (Performance report, section 3) and Kinesis headroom. Six shards hold the average rate 5 to 8 times over, but a 10× burst exceeds six shards in every case; the spool absorbs it and the publisher drains afterwards. The real mean event size from FortiAnalyzer 7.6.9 is **UNVERIFIED** (no sample logs).
 

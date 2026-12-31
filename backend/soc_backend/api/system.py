@@ -5,16 +5,16 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import select, text
 from starlette.concurrency import run_in_threadpool
 
-from ..deps import Principal, require
+from ..deps import Principal, load_access, require
 from ..errors import ApiError
-from ..models import Incident
+from ..models import Incident, User, UserSession
 from ..security import sessions
 
 router = APIRouter(tags=["system"])
@@ -116,6 +116,17 @@ def _poll(factory, after: datetime, limit: int = 200) -> list[dict]:
              "version": r.version, "updated_at": r.updated_at.isoformat()} for r in rows]
 
 
+def _still_allowed(factory, session_id) -> bool:
+    """True while the session exists and is not revoked, its user is active and may still read incidents.
+    Idle expiry is not checked here: an open stream counts as activity until the absolute limit."""
+    with factory() as db:
+        s = db.get(UserSession, session_id)
+        if s is None or s.revoked_at is not None:
+            return False
+        user = db.get(User, s.user_id)
+        return bool(user and user.is_active and "incident.read" in load_access(db, user.id)[1])
+
+
 @router.get("/stream", summary="Server-sent events: incident created/updated notifications",
             response_class=StreamingResponse)
 async def stream(request: Request, last_event_id: str | None = Header(None, max_length=64),
@@ -128,11 +139,14 @@ async def stream(request: Request, last_event_id: str | None = Header(None, max_
     if last_event_id:
         try:
             resume = datetime.fromisoformat(last_event_id)
-            # Resume after a reconnect, but never replay more than an hour.
-            cursor = max(resume, cursor - timedelta(hours=1))
-        except ValueError:
+            if resume.tzinfo is None:               # a value without a time zone is read as UTC, never a 500
+                resume = resume.replace(tzinfo=timezone.utc)
+            # Resume after a reconnect, but never replay more than an hour or anything from the future.
+            cursor = min(max(resume, cursor - timedelta(hours=1)), cursor)
+        except (ValueError, OverflowError):
             pass
     session_end = p.session.absolute_expires_at
+    session_id = p.session.token_hash
     factory = app_state.session_factory
 
     async def gen():
@@ -140,11 +154,17 @@ async def stream(request: Request, last_event_id: str | None = Header(None, max_
         app_state.stream_clients += 1
         try:
             yield "retry: 5000\n\n"
-            last_beat = time.monotonic()
+            last_beat = last_check = time.monotonic()
             while not await request.is_disconnected():
                 if sessions.now() >= session_end:
                     yield "event: session_expired\ndata: {}\n\n"
                     return
+                # An open stream must not outlive the session: sign-out, a disabled user or a removed role end it.
+                if time.monotonic() - last_check >= settings.stream_recheck_seconds:
+                    last_check = time.monotonic()
+                    if not await run_in_threadpool(_still_allowed, factory, session_id):
+                        yield "event: session_expired\ndata: {}\n\n"
+                        return
                 for item in await run_in_threadpool(_poll, factory, cursor):
                     cursor = datetime.fromisoformat(item["updated_at"])
                     yield f"id: {item['updated_at']}\nevent: incident\ndata: {json.dumps(item)}\n\n"

@@ -6,9 +6,13 @@ FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app/backend
+# Third-party packages come only from requirements.lock (exact versions with SHA-256 hashes; regenerate with
+# deployment/images/lock-dependencies.sh). The project's own code is then installed without dependency resolution.
+COPY backend/requirements.lock ./
+RUN pip install --require-hashes --no-deps -r requirements.lock
 COPY backend/pyproject.toml ./
 COPY backend/soc_backend ./soc_backend
-RUN pip install . && rm -rf /root/.cache
+RUN pip install --no-deps --no-build-isolation --no-index . && pip check && rm -rf /root/.cache
 # Migrations run from this image as a one-shot job (compose profile "migrate").
 COPY database /app/database
 

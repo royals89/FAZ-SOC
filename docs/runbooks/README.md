@@ -44,14 +44,14 @@ These runbooks contain no names, phone numbers, email addresses, ticket systems 
 | `<identity provider owner>` | Person who operates the single sign-on (OIDC) provider |
 | `<security lead>` | Person who leads a security incident on the platform itself |
 | `<platform engineer>` | Person who maintains this repository and the host |
-| `<compose-dir>` | Directory on the host that holds `docker-compose.yml` (see below) |
+| `<compose-dir>` | `/opt/soc`. `deployment/host/install-host.sh` installs `docker-compose.yml` there. Settings are in `/opt/soc/.env` (template `deployment/compose/soc.env.example`), which Docker Compose reads by itself. NOT TESTED on a real host |
 
 ## Facts not defined in this repository (UNVERIFIED)
 
 | Item | State |
 |---|---|
 | Alarm names | Defined in `infrastructure/terraform/modules/monitoring` as `soc-<environment>-<alarm>`; the runbooks use the `prod` names. They exist only after Terraform is applied (NOT APPLIED), and deliver nothing until `operations_subscriptions` has recipients. Alarms that a runbook would want but that do not exist are marked NOT IMPLEMENTED in that runbook |
-| `<compose-dir>` | The host bootstrap creates `/opt/soc` and `/etc/soc`. The repository does not say where `docker-compose.yml` is placed on the host, or how `/etc/soc/host.env` and `/etc/soc/collector.env` are passed to Docker Compose |
+| `<compose-dir>` | `/opt/soc`. `deployment/host/install-host.sh` installs `docker-compose.yml` there. Settings are in `/opt/soc/.env` (template `deployment/compose/soc.env.example`), which Docker Compose reads by itself. NOT TESTED on a real host |
 | Host access | The instance role has the `AmazonSSMManagedInstanceCore` policy and the design says administration is through SSM Session Manager. Whether Session Manager is reachable from the private subnet is UNVERIFIED |
 | `psql` and AWS CLI v2 on the host | Not installed by `deployment/cloud-init/host-bootstrap.sh.tftpl`. The credential broker needs AWS CLI v2 |
 | Backup of `/etc/soc` | Not defined. See runbook 11 and `docs/milestone-9/Backup_and_Restore.md` section 5 |
@@ -79,6 +79,8 @@ Health and metrics endpoints are inside the containers and are not published on 
 | `detection-worker` | 9103 | `/healthz`, `/metrics` |
 | `opensearch-indexer` | 9104 | `/healthz`, `/metrics` |
 | `ai-worker` | 9105 | `/healthz`, `/metrics` |
+| `report-worker` | 9106 | `/healthz`, `/metrics` |
+| `health-worker` | 9107 | `/healthz`, `/metrics` |
 | `backend` | 8000 | `/api/v1/health`, `/api/v1/health/details` (signed in, permission `dashboard.read`) |
 
 Resource names come from Terraform (`infrastructure/terraform/environments/prod/main.tf`), with `local.name_prefix = "soc-${var.environment}"` and `var.environment` default `prod`:

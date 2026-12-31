@@ -93,7 +93,7 @@ cat /var/lib/soc/spool/quarantine/seg-<n>.wal.json
 1. Fix the reason the publisher is not delivering. This is the only real fix. The spool drains by itself once publishing works, and the receiver resumes by itself when space is free.
 2. Do not delete `seg-*.wal` files. Pending segments are the only copy of those events.
 3. Published segments that were kept for replay (`SOC_SPOOL_RETAIN_PUBLISHED_BYTES` above zero) are removed by the receiver itself under space pressure. No manual step is needed.
-4. If a client-side rate limit is slowing the drain, raising it is a configuration change in `/etc/soc/collector.env` followed by recreating the publisher. Agree it with `<platform engineer>` first; it must stay within the stream's capacity.
+4. If a client-side rate limit is slowing the drain, raising it is a configuration change in `/opt/soc/.env` followed by recreating the publisher. Agree it with `<platform engineer>` first; it must stay within the stream's capacity.
 
 ```bash
 docker compose up -d kinesis-publisher

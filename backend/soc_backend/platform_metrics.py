@@ -55,7 +55,8 @@ def _m(key, group, label, namespace, name, stat, unit, dims=(), **kw) -> Metric:
     return Metric(key, group, label, namespace, name, stat, unit, tuple(r for _, r in dims), tuple(dims), **kw)
 
 
-# Thresholds match the CloudWatch alarms defined in infrastructure/terraform/modules/monitoring.
+# Display thresholds for the Health page. They are set here and are NOT read from the CloudWatch alarms in
+# infrastructure/terraform/modules/monitoring; the two can differ. The alarms are what notify people.
 METRICS: tuple[Metric, ...] = (
     _m("collector_events", "Collector", "Events published (5 min)", "SOC/Collector", "PublishedEvents", "Sum", "count"),
     _m("collector_last_publish", "Collector", "Seconds since last publish", "SOC/Collector", "SecondsSinceLastPublish",

@@ -71,7 +71,7 @@ The scan makes no network call except to the package advisory databases (`skip-d
 | IAM least privilege, IAM roles | NOT APPLIED | One role per workload, resource-scoped policies; `*.tftest.hcl` (51 runs) |
 | No permanent access keys | VERIFIED (static) / NOT APPLIED | Policy test: no static AWS keys or inline secrets in Compose; instance role + credential broker |
 | IMDSv2 | NOT APPLIED | `foundation.tftest.hcl` run `host_is_private_and_imdsv2_only` |
-| KMS encryption | NOT APPLIED | 6 customer managed keys; Kinesis, S3, SQS, SNS, EBS, RDS, OpenSearch, ECR, logs |
+| KMS encryption | NOT APPLIED | 8 customer managed keys; Kinesis, S3, SQS, SNS, EBS, RDS, OpenSearch, ECR, logs |
 | Private subnets, security groups | NOT APPLIED | No public IP; ingress only from FortiAnalyzer and UI client ranges |
 | Private service endpoints | NOT APPLIED, list empty | `interface_endpoint_services` is an open decision (discovery output needed) |
 | CloudTrail, GuardDuty, Security Hub, AWS Config | **NOT IMPLEMENTED** in this Terraform | Account-level services. Whether an organisation baseline already provides them is **UNVERIFIED**. Do not enable twice; confirm with the account owner |

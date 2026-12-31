@@ -37,6 +37,8 @@ def search(request: Request, start: datetime, end: datetime,
            srcip: IP = None, dstip: IP = None,
            action: str | None = Query(None, max_length=32, pattern=r"^[a-z_-]+$"),
            text: str | None = Query(None, min_length=2, max_length=200),
+           severity: str | None = Query(None, max_length=16, pattern=r"^[a-z]+$"),
+           event_type: str | None = Query(None, max_length=16, pattern=r"^[a-z]+$"),
            limit: int = Query(50, ge=1, le=500), cursor: str | None = Query(None, max_length=512),
            p: Principal = Depends(require("event.read"))):
     if end <= start:
@@ -45,7 +47,8 @@ def search(request: Request, start: datetime, end: datetime,
         raise ApiError(422, "validation_error", "time range must not exceed 7 days")
     store = request.app.state.event_store
     try:
-        out = store.search(EventQuery(start, end, devid, srcip, dstip, action, text, limit, cursor))
+        out = store.search(EventQuery(start, end, devid, srcip, dstip, action, text, limit, cursor,
+                                      event_types=(event_type,) if event_type else None, severity=severity))
     except BadCursor as e:
         raise ApiError(422, "validation_error", "invalid cursor") from e
     except EventStoreUnavailable as e:

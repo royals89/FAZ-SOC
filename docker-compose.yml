@@ -5,7 +5,7 @@
 #   backend, db-migrate ................. Milestone 4 (this file)
 #   detection-worker, opensearch-indexer, opensearch-setup ... Milestone 5 (this file)
 #   ai-worker ........................... Milestone 6 (this file; the agent itself runs in Bedrock AgentCore Runtime)
-#   frontend, reverse-proxy ............. Milestone 7
+#   frontend, reverse-proxy ............. Milestone 7 (this file)
 #   report-worker, health-worker ........ Milestone 8
 #
 # STATUS: NOT TESTED with `docker compose config/up` (no Docker daemon in the
@@ -16,6 +16,7 @@
 #   backend: SOC_PUBLIC_BASE_URL, SOC_DB_HOST, SOC_OIDC_ISSUER, SOC_OIDC_CLIENT_ID (see docs/milestone-4/Backend_Configuration.md)
 #   workers: SOC_OPENSEARCH_ENDPOINT, SOC_ALERT_TOPIC_ARN (see docs/milestone-5/Detection_Operations.md)
 #   ai-worker: SOC_AI_QUEUE_URL, SOC_AI_RUNTIME_ARN (see docs/milestone-6/AI_Operations.md)
+#   reverse-proxy: SOC_UI_BIND_IP, certificate + key in /etc/soc/tls (see docs/milestone-7/Frontend_Operations.md)
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -309,8 +310,52 @@ services:
       - /run/soc/creds/opensearch-admin:/run/creds:ro
     networks: [aws-egress]
 
+  # --- Milestone 7 -----------------------------------------------------------------------------
+  # Static files of the web interface. No published port, no AWS access, no secrets.
+  frontend:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/frontend:${SOC_IMAGE_TAG}
+    user: "2008:2008" # soc-web
+    networks: [app]
+    cpus: 0.5
+    cpu_shares: 256
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # The only published port of the interface: TLS, security headers, request limits.
+  # /api/ goes to the backend, everything else to the frontend container.
+  reverse-proxy:
+    <<: *hardened
+    image: ${SOC_IMAGE_REGISTRY}/reverse-proxy:${SOC_IMAGE_TAG}
+    user: "2009:2009" # soc-proxy
+    ports:
+      # Bound to the host's PRIVATE address only. Reachable from var.ui_client_cidrs (security group), never 0.0.0.0.
+      - "${SOC_UI_BIND_IP:?set SOC_UI_BIND_IP to the host private IP}:443:8443"
+    volumes:
+      # tls.crt and tls.key, readable by UID 2009 only. Their source (internal CA / ACM export) is an open decision.
+      - /etc/soc/tls:/etc/soc/tls:ro
+    networks: [edge, app]
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    cpus: 1.0
+    cpu_shares: 512
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:8443/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
 networks:
   ingest: {} # collector listener only
+  edge: {} # reverse-proxy published port (HTTPS from the corporate range)
   aws-egress: {} # services that call AWS APIs through VPC endpoints
   app: # reverse-proxy <-> frontend/backend (Milestone 4/7)
     internal: true

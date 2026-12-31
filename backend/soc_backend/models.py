@@ -560,6 +560,19 @@ class AuditEvent(Base):
     details: Mapped[dict | None] = mapped_column(JSONB)
 
 
+class SavedView(Base):
+    """A named set of filters a user saved for one page of the interface. Private to that user."""
+    __tablename__ = "saved_views"
+    __table_args__ = (UniqueConstraint("user_id", "page", "name"),)
+
+    id: Mapped[uuid.UUID] = pk()
+    user_id: Mapped[uuid.UUID] = fk("users.id", ondelete="CASCADE")
+    page: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = created()
+
+
 class SystemConfiguration(Base):
     __tablename__ = "system_configurations"
 

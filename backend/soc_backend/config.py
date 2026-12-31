@@ -138,6 +138,7 @@ class Settings:
     aws_region: str = "ap-south-1"
     ai_enabled: bool = False                  # true once the AI worker and agent runtime are deployed
     ai_daily_limit: int = 200                 # investigations (any trigger) per UTC day; a cost guard
+    demo_data: bool = False                   # the database holds synthetic DEMO DATA; the interface says so on every page
 
     @property
     def session_cookie_name(self) -> str:
@@ -169,4 +170,5 @@ class Settings:
             docs_enabled=_bool("SOC_API_DOCS_ENABLED", True), log_level=_env("SOC_LOG_LEVEL", "INFO"),
             opensearch_endpoint=_env("SOC_OPENSEARCH_ENDPOINT"), opensearch_auth=_env("SOC_OPENSEARCH_AUTH", "sigv4"),
             aws_region=_env("AWS_REGION", "ap-south-1"),
-            ai_enabled=_bool("SOC_AI_ENABLED", False), ai_daily_limit=_int("SOC_AI_DAILY_LIMIT", 200))
+            ai_enabled=_bool("SOC_AI_ENABLED", False), ai_daily_limit=_int("SOC_AI_DAILY_LIMIT", 200),
+            demo_data=_bool("SOC_DEMO_DATA", False))

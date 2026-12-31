@@ -146,14 +146,15 @@ class MeOut(BaseModel):
     roles: list[str]
     permissions: list[str]
     csrf_token: str
+    demo_data: bool = False
     session_idle_expires_at: str
     session_absolute_expires_at: str
 
 
 @router.get("/me", response_model=MeOut, summary="Current user, roles, permissions and CSRF token")
-def me(p: Principal = Depends(current_principal)):
+def me(request: Request, p: Principal = Depends(current_principal)):
     return MeOut(id=str(p.user.id), email=p.user.email, display_name=p.user.display_name, roles=sorted(p.roles),
-                 permissions=sorted(p.permissions), csrf_token=p.session.csrf_token,
+                 permissions=sorted(p.permissions), csrf_token=p.session.csrf_token, demo_data=request.app.state.settings.demo_data,
                  session_idle_expires_at=p.session.idle_expires_at.isoformat(),
                  session_absolute_expires_at=p.session.absolute_expires_at.isoformat())
 

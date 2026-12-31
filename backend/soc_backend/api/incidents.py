@@ -53,6 +53,7 @@ class IncidentOut(Out):
     created_at: datetime
     updated_at: datetime
     assignee: UserRef | None = None
+    event_count: int = 0
 
 
 class IncidentCreate(In):
@@ -143,6 +144,8 @@ def _out(db: Session, inc: Incident) -> IncidentOut:
     out = IncidentOut.model_validate(inc)
     a = _active_assignment(db, inc.id)
     out.assignee = UserRef.model_validate(a.assignee) if a else None
+    out.event_count = db.scalar(select(func.count()).select_from(IncidentEvent)
+                                .where(IncidentEvent.incident_id == inc.id)) or 0
     return out
 
 

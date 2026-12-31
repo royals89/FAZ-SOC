@@ -112,13 +112,17 @@ def update_rule(rule_id: uuid.UUID, body: RuleUpdate, request: Request,
 
 
 @detections.get("/results", response_model=Page[ResultOut], summary="List detection results")
-def list_results(incident_id: uuid.UUID | None = None, devid: str | None = Query(None, max_length=64),
+def list_results(incident_id: uuid.UUID | None = None, rule_id: uuid.UUID | None = None,
+                 devid: str | None = Query(None, max_length=64),
                  matched_from: datetime | None = None, matched_to: datetime | None = None,
                  page: PageParams = Depends(), p: Principal = Depends(require("detection.read")),
                  db: Session = DB):
     stmt = select(DetectionResult)
     if incident_id:
         stmt = stmt.where(DetectionResult.incident_id == incident_id)
+    if rule_id:
+        stmt = stmt.where(DetectionResult.rule_version_id.in_(
+            select(DetectionRuleVersion.id).where(DetectionRuleVersion.rule_id == rule_id)))
     if devid:
         stmt = stmt.where(DetectionResult.devid == devid)
     if matched_from:
@@ -193,11 +197,18 @@ def _inv(inv: AiInvestigation) -> dict:
 
 
 @ai.get("", response_model=Page[InvestigationOut], summary="List AI investigations")
-def list_investigations(incident_id: uuid.UUID | None = None, page: PageParams = Depends(),
+def list_investigations(incident_id: uuid.UUID | None = None,
+                        status: list[Literal["queued", "running", "completed", "failed", "timed_out"]] | None = Query(None),
+                        review_status: Literal["pending", "accepted", "rejected"] | None = None,
+                        page: PageParams = Depends(),
                         p: Principal = Depends(require("ai.read")), db: Session = DB):
     stmt = select(AiInvestigation)
     if incident_id:
         stmt = stmt.where(AiInvestigation.incident_id == incident_id)
+    if status:
+        stmt = stmt.where(AiInvestigation.status.in_(status))
+    if review_status:
+        stmt = stmt.where(AiInvestigation.review_status == review_status)
     rows, total = paginate(db, stmt.order_by(AiInvestigation.created_at.desc(), AiInvestigation.id), page)
     return Page[InvestigationOut](items=[_inv(r) for r in rows], total=total, limit=page.limit, offset=page.offset)
 

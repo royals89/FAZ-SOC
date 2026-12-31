@@ -40,6 +40,7 @@ PERMISSIONS: dict[str, str] = {
     "audit.read": "View the audit trail",
     "admin.users": "Manage users and role assignments",
     "admin.config": "Manage system configuration",
+    "view.save": "Save and delete personal filter views",
 }
 
 _READ_ALL = {"dashboard.read", "event.read", "incident.read", "detection.read", "ai.read", "inventory.read",
@@ -47,12 +48,12 @@ _READ_ALL = {"dashboard.read", "event.read", "incident.read", "detection.read", 
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     ROLE_ANALYST: frozenset(_READ_ALL | {"incident.create", "incident.update_assigned", "decision.propose",
-                                         "ai.request", "ai.review"}),
+                                         "ai.request", "ai.review", "view.save"}),
     ROLE_LEAD: frozenset(_READ_ALL | {"incident.create", "incident.update_assigned", "incident.update_any",
                                       "incident.assign", "decision.propose", "decision.approve", "ai.request",
-                                      "ai.review", "report.manage"}),
+                                      "ai.review", "report.manage", "view.save"}),
     ROLE_ADMIN: frozenset(_READ_ALL | {"detection.manage", "inventory.manage", "report.manage", "audit.read",
-                                       "admin.users", "admin.config"}),
+                                       "admin.users", "admin.config", "view.save"}),
     ROLE_AUDITOR: frozenset(_READ_ALL | {"audit.read"}),
 }
 

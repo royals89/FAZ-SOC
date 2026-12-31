@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 from . import __version__, errors, logging_setup
-from .api import admin, auth, dashboard, events, incidents, inventory, records, system
+from .api import admin, auth, dashboard, events, incidents, inventory, records, system, ui
 from .config import Settings
 from .db import make_engine, make_session_factory
 from .eventstore import NotConfiguredEventStore, OpenSearchEventStore
@@ -68,7 +68,7 @@ def create_app(settings: Settings | None = None, *, engine=None, oidc_client: Oi
     v1 = APIRouter(prefix="/api/v1")
     for r in (auth.router, dashboard.router, events.router, incidents.router, records.detections, records.ai,
               inventory.sites, inventory.firewalls, records.reports, records.audit_router, admin.router,
-              system.router):
+              system.router, ui.router):
         v1.include_router(r)
     app.include_router(v1)
     return app

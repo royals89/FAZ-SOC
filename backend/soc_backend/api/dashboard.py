@@ -10,8 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..deps import Principal, DB, require
-from ..models import (INCIDENT_STATUSES, SEVERITIES, DetectionResult, Firewall, FortiAnalyzerInstance, Incident,
-                      IncidentAssignment, IncidentDecision)
+from ..models import (INCIDENT_STATUSES, SEVERITIES, AiInvestigation, DetectionResult, Firewall, FortiAnalyzerInstance, Incident,
+                      IncidentAssignment, IncidentDecision, Site)
 from ..security import sessions
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -33,6 +33,7 @@ class SummaryOut(BaseModel):
     fortianalyzers_active: int
     event_metrics: dict | None = None
     event_metrics_status: str
+    ai_investigations_24h: dict[str, int] = {}
 
 
 class TrendPoint(BaseModel):
@@ -55,6 +56,26 @@ def summary(request: Request, p: Principal = Depends(require("dashboard.read")),
         return db.scalar(stmt) or 0
 
     ok, detail = request.app.state.event_store.healthy()
+    metrics = request.app.state.event_store.metrics(now) if ok else None
+    if metrics and metrics.get("by_device"):
+        # Names and sites come from the inventory. A firewall that is not in the inventory keeps its
+        # serial number and no site: nothing is guessed.
+        known = {f.devid: f for f in db.scalars(select(Firewall).where(Firewall.devid.in_(list(metrics["by_device"])))).all()}
+        sites = {s.id: s for s in db.scalars(select(Site).where(Site.id.in_(
+            [f.site_id for f in known.values() if f.site_id]))).all()} if known else {}
+        top, by_site = [], {}
+        for devid, n in metrics["by_device"].items():
+            fw = known.get(devid)
+            site = sites.get(fw.site_id) if fw and fw.site_id else None
+            top.append({"devid": devid, "name": fw.name if fw else None, "firewall_id": str(fw.id) if fw else None,
+                        "site_code": site.code if site else None, "events": n})
+            if site:
+                by_site[site.code] = by_site.get(site.code, 0) + n
+        metrics["top_firewalls"] = top
+        metrics["top_sites"] = [{"site_code": k, "events": v} for k, v in sorted(by_site.items(), key=lambda kv: -kv[1])]
+    ai = dict(db.execute(select(AiInvestigation.status, func.count())
+                         .where(AiInvestigation.created_at >= now - timedelta(hours=24))
+                         .group_by(AiInvestigation.status)).all())
     return SummaryOut(
         generated_at=now.isoformat(), incidents_by_status=by_status, open_incidents_by_severity=by_sev,
         open_incidents_unassigned=count(select(func.count()).select_from(Incident).where(
@@ -73,7 +94,7 @@ def summary(request: Request, p: Principal = Depends(require("dashboard.read")),
             Firewall.last_seen_at >= now - timedelta(hours=24))),
         fortianalyzers_active=count(select(func.count()).select_from(FortiAnalyzerInstance).where(
             FortiAnalyzerInstance.is_active)),
-        event_metrics=request.app.state.event_store.metrics(now) if ok else None,
+        event_metrics=metrics, ai_investigations_24h=ai,
         event_metrics_status="available" if ok else f"unavailable: {detail}")
 
 

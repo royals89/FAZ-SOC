@@ -55,3 +55,15 @@ workers-test: ## Detection engine, stream consumer, incident/alert and indexer t
 
 ai-test: ## AI investigation: tools, agent loop, runtime contract, queue worker, DB roles (real PostgreSQL + Strands loop; FAKE model, emulated SQS, stub AgentCore). Needs: pip install -e "ai[runtime,test]"
 	cd ai && python -m pytest -q tests
+
+ui-install: ## Install the web interface's pinned dependencies (npm ci)
+	cd frontend && npm ci
+
+ui-check: ## Web interface: typecheck, lint, unit/component tests, production build
+	cd frontend && npm run typecheck && npm run lint && npm test && npm run build
+
+ui-dev-stack: ## DEV ONLY: real API + dev identity provider + DEMO DATA on loopback (needs SOC_TEST_DATABASE_URL; drops that schema)
+	python scripts/dev/ui_stack.py
+
+ui-e2e: ## Browser tests against the real API through the shipped nginx config over TLS (starts and stops its own stack)
+	scripts/dev/run-ui-e2e.sh

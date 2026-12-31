@@ -39,6 +39,7 @@ class EventQuery:
     limit: int = 50
     cursor: str | None = None
     event_types: tuple[str, ...] | None = None      # e.g. ("utm", "event"); None = all
+    severity: str | None = None
 
 
 class EventStore(Protocol):
@@ -102,7 +103,8 @@ class OpenSearchEventStore:
 
     def search(self, q: EventQuery) -> dict:
         filters: list[dict] = [{"range": {"@timestamp": {"gte": _utc(q.start), "lt": _utc(q.end)}}}]
-        for field, value in (("device_id", q.devid), ("src_ip", q.srcip), ("dst_ip", q.dstip), ("action", q.action)):
+        for field, value in (("device_id", q.devid), ("src_ip", q.srcip), ("dst_ip", q.dstip), ("action", q.action),
+                             ("severity", q.severity)):
             if value:
                 filters.append({"term": {field: value}})
         if q.event_types:
@@ -144,6 +146,8 @@ class OpenSearchEventStore:
                 "query": {"range": {"@timestamp": {"gte": _utc(now - timedelta(hours=24)), "lt": _utc(now)}}},
                 "aggs": {"by_type": {"terms": {"field": "event_type", "size": 10}},
                          "by_action": {"terms": {"field": "action", "size": 10}},
+                         "by_severity": {"terms": {"field": "severity", "size": 10}},
+                         "by_device": {"terms": {"field": "device_id", "size": 10}},
                          "per_hour": {"date_histogram": {"field": "@timestamp", "fixed_interval": "1h"}}}}
         try:
             resp = self._call(body)
@@ -154,4 +158,5 @@ class OpenSearchEventStore:
         def buckets(name):
             return {str(b.get("key_as_string", b["key"])): b["doc_count"] for b in aggs.get(name, {}).get("buckets", [])}
         return {"window_hours": 24, "events": resp.get("hits", {}).get("total", {}).get("value", 0),
-                "by_event_type": buckets("by_type"), "by_action": buckets("by_action"), "per_hour": buckets("per_hour")}
+                "by_event_type": buckets("by_type"), "by_action": buckets("by_action"), "per_hour": buckets("per_hour"),
+                "by_severity": buckets("by_severity"), "by_device": buckets("by_device")}
